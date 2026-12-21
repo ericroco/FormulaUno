@@ -1,0 +1,4 @@
+backend/target/
+.env
+*.apk
+blender/*.blend1
