@@ -1,0 +1,25 @@
+{
+  "laps": [
+    {
+      "id": "__ID_NUEVA__",
+      "driver_id": "kenji-morioka",
+      "track_id": "valle-andino",
+      "lap_ms": 77950,
+      "recorded_at": "2026-12-21T18:26:10.500Z"
+    },
+    {
+      "id": "__ID_DUPLICADA__",
+      "driver_id": "lucia-ferran",
+      "track_id": "valle-andino",
+      "lap_ms": 78532,
+      "recorded_at": "2026-12-21T18:25:01.123Z"
+    },
+    {
+      "id": "__ID_RECHAZADA__",
+      "driver_id": "amara-nwosu",
+      "track_id": "valle-andino",
+      "lap_ms": 35000,
+      "recorded_at": "2026-12-21T18:26:44.010Z"
+    }
+  ]
+}
