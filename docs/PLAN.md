@@ -2,6 +2,8 @@
 
 Carpeta raíz: `C:\Users\LENOVO\Desktop\Proyectos\FormulaUno`. Verifiqué que todavía no existe. Todas las rutas de este plan son relativas a esa raíz.
 
+> **Documento histórico.** Describe la primera versión. El contrato HTTP, los identificadores, el visor 3D y la clasificación provisional cambiaron después: la referencia actual son los demás documentos de esta carpeta.
+
 ---
 
 ## 0. Resumen y decisiones clave

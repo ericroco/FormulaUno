@@ -5,156 +5,128 @@ Dirección local: `http://localhost:8080`. No requiere autenticación.
 | Método y ruta | Uso |
 |---|---|
 | `POST /laps` | Registrar una vuelta |
-| `POST /sync/batch` | Registrar hasta 200 vueltas |
+| `POST /sync/batch` | Registrar entre 1 y 500 vueltas |
 | `GET /leaderboard` | Clasificación de un circuito |
 | `GET /health` | Comprobar que el servidor responde |
 
-Todas las respuestas usan el sobre `{"success": bool, "data": T|null, "error": {"code","message"}|null}`. Los timestamps de salida van en RFC 3339 UTC con milisegundos: `2026-12-21T18:40:12.456Z`.
+Las respuestas correctas devuelven los datos directamente. Todos los errores usan `{ "error": { "code": "...", "message": "..." } }`. Las fechas van en RFC 3339 y UTC.
+
+Los ejemplos son de Git Bash, macOS o Linux. En PowerShell usa `curl.exe` y guarda el JSON en un archivo: `curl.exe -H "Content-Type: application/json" --data-binary "@vuelta.json" http://localhost:8080/laps`.
 
 ## POST /laps
 
-Petición:
-```json
-{
-  "id": "0f8b6c1e-6a4d-4c2b-9a51-3c1f2d7e9a10",
-  "driver_id": "lucia-ferran",
-  "track_id": "valle-andino",
-  "lap_ms": 78532,
-  "recorded_at": "2026-12-21T18:25:01.123Z"
-}
+```bash
+curl -i -X POST http://localhost:8080/laps \
+  -H 'Content-Type: application/json' \
+  -d '{"id":"0f8b6c1e-6a4d-4c2b-9a51-3c1f2d7e9a10","driver_id":"drv-01","track_id":"trk-costa","lap_ms":71234,"recorded_at":"2026-01-01T12:00:00Z"}'
 ```
 
-Respuesta 201 Created (vuelta nueva):
 ```json
 {
-  "success": true,
-  "data": {
-    "outcome": "created",
-    "lap": {
-      "id": "0f8b6c1e-6a4d-4c2b-9a51-3c1f2d7e9a10",
-      "driver_id": "lucia-ferran",
-      "track_id": "valle-andino",
-      "lap_ms": 78532,
-      "recorded_at": "2026-12-21T18:25:01.123Z",
-      "received_at": "2026-12-21T18:40:12.456Z"
-    }
-  },
-  "error": null
-}
-```
-
-Respuesta 200 OK (reintento idéntico): igual a la anterior pero con `"outcome": "already_registered"`. Devuelve la vuelta ya guardada, con su `received_at` original.
-
-Respuesta 409 Conflict (mismo id, otro contenido):
-```json
-{
-  "success": false,
-  "data": null,
-  "error": {
-    "code": "lap_id_conflict",
-    "message": "ya existe una vuelta con id 0f8b6c1e-6a4d-4c2b-9a51-3c1f2d7e9a10 y contenido distinto"
+  "outcome": "created",
+  "lap": {
+    "id": "0f8b6c1e-6a4d-4c2b-9a51-3c1f2d7e9a10",
+    "driver_id": "drv-01",
+    "track_id": "trk-costa",
+    "lap_ms": 71234,
+    "recorded_at": "2026-01-01T12:00:00.000Z",
+    "received_at": "2026-01-01T12:00:05.120Z"
   }
 }
 ```
 
-Errores de formato y de reglas:
-
-| Caso | Status | `code` |
+| Caso | Código HTTP | Respuesta |
 |---|---|---|
-| JSON mal formado, campo faltante, tipo incorrecto, UUID o fecha mal escritos, campo desconocido (`deny_unknown_fields`) | 400 | `invalid_body` (si axum devuelve 422 por los datos, se normaliza a 400) |
-| Falta `Content-Type: application/json` | 415 | `unsupported_media_type` |
-| Cuerpo de más de 256 KiB | 413 | `payload_too_large` |
-| `lap_ms` ≤ 40000 o > 600000, UUID nil, identificador inválido, `recorded_at` anterior a 1970, piloto o circuito desconocido | 422 | El código de `LapRejection`: `lap_ms_below_minimum`, `lap_ms_above_maximum`, `nil_lap_id`, `invalid_driver_id`, `invalid_track_id`, `recorded_at_before_epoch`, `unknown_driver`, `unknown_track` |
-| Base de datos caída | 503 | `storage_unavailable` (mensaje genérico; el detalle va a `tracing::error!`) |
-| Registro corrupto | 500 | `internal_error` |
+| Vuelta nueva | 201 | `outcome: "created"` |
+| Mismo `id` y mismos datos | 200 | `outcome: "already_registered"`, con el `received_at` original |
+| Mismo `id` y datos distintos | 409 | `lap_id_conflict` |
+| Incumple una regla | 422 | Código de la tabla siguiente |
+
+| Regla incumplida | `code` |
+|---|---|
+| `lap_ms` es 40000 o menos | `lap_too_fast` |
+| `lap_ms` supera 600000 | `lap_too_slow` |
+| Piloto o circuito inexistente | `unknown_driver`, `unknown_track` |
+| Identificador mal escrito | `invalid_driver_id`, `invalid_track_id` |
+| UUID nulo | `nil_lap_id` |
+| `recorded_at` anterior a 1970 | `recorded_at_before_epoch` |
 
 ## POST /sync/batch
 
-Límites: como máximo 200 elementos y 256 KiB por cuerpo. El lote se declara como `laps: Vec<serde_json::Value>` y cada elemento se parsea por separado. Así, un elemento corrupto se rechaza solo y no bloquea a los demás para siempre. En offline-first esto evita que un solo dato malo bloquee el lote entero en cada reintento.
+```bash
+curl -i -X POST http://localhost:8080/sync/batch \
+  -H 'Content-Type: application/json' \
+  -d '{"laps":[
+    {"id":"0f8b6c1e-6a4d-4c2b-9a51-3c1f2d7e9a10","driver_id":"drv-01","track_id":"trk-costa","lap_ms":71234,"recorded_at":"2026-01-01T12:00:00Z"},
+    {"id":"1f8b6c1e-6a4d-4c2b-9a51-3c1f2d7e9a11","driver_id":"drv-02","track_id":"trk-costa","lap_ms":35000,"recorded_at":"2026-01-01T12:01:00Z"}
+  ]}'
+```
 
-Petición:
 ```json
 {
-  "laps": [
-    { "id": "…a10", "driver_id": "lucia-ferran", "track_id": "valle-andino", "lap_ms": 78532, "recorded_at": "2026-12-21T18:25:01.123Z" },
-    { "id": "…a11", "driver_id": "kenji-morioka", "track_id": "valle-andino", "lap_ms": 35000, "recorded_at": "2026-12-21T18:26:44.010Z" },
-    { "id": "no-es-uuid", "driver_id": "x", "track_id": "y", "lap_ms": 1, "recorded_at": "z" }
+  "results": [
+    { "id": "0f8b6c1e-6a4d-4c2b-9a51-3c1f2d7e9a10", "status": "duplicate" },
+    { "id": "1f8b6c1e-6a4d-4c2b-9a51-3c1f2d7e9a11", "status": "rejected", "reason": "lap_too_fast" }
   ]
 }
 ```
 
-Respuesta 200 OK:
-```json
-{
-  "success": true,
-  "data": {
-    "summary": { "accepted": 1, "duplicate": 0, "rejected": 2 },
-    "results": [
-      { "index": 0, "id": "…a10", "status": "accepted", "reason": null },
-      { "index": 1, "id": "…a11", "status": "rejected", "reason": { "code": "lap_ms_below_minimum", "message": "lap_ms debe ser mayor que 40000 ms (recibido: 35000)" } },
-      { "index": 2, "id": null, "status": "rejected", "reason": { "code": "invalid_format", "message": "id: UUID inválido" } }
-    ]
-  },
-  "error": null
-}
-```
-
-- Los valores posibles de `status` son `accepted`, `duplicate` (mismo id con el mismo contenido) y `rejected` (con su `reason`). Un conflicto de contenido es `rejected` con `lap_id_conflict`.
-- Los resultados vuelven en el mismo orden del lote y con `index`, para que el cliente los pueda asociar aunque falte el `id`.
-- Lote vacío → 200 con `results: []`.
-- Más de 200 elementos → 400 `batch_too_large`.
-- Base de datos caída a mitad del lote → 503 para todo el request. Lo ya insertado queda guardado; cuando el cliente reintente, esas vueltas vuelven como `duplicate` y quedan sincronizadas. La idempotencia vuelve seguro el reintento, así que no hace falta una transacción para el lote.
-- La división del trabajo:
-  - presentation parsea cada `Value` como `Valid { index, submission }` o `Malformed { index, raw_id, message }`;
-  - business procesa los válidos;
-  - presentation vuelve a juntar todo por `index`.
+- `status` es `accepted`, `duplicate` o `rejected`. `reason` solo aparece en los rechazos y usa los códigos de `POST /laps`, incluido `lap_id_conflict`.
+- Los resultados mantienen el orden del lote.
+- Una vuelta mal formada se rechaza con `invalid_format` y no afecta a las demás. Devuelve el `id` recibido, o `null` si faltaba.
+- Lote vacío: 400 `empty_batch`. Más de 500 vueltas: 400 `batch_too_large`.
+- Si la base falla a mitad del lote, responde 503. Lo ya guardado vuelve como `duplicate` al reintentar.
 
 ## GET /leaderboard
 
-Ejemplo: `/leaderboard?track_id=valle-andino&updated_after=2026-12-21T18:40:12.456123Z`
+```bash
+curl -i 'http://localhost:8080/leaderboard?track_id=trk-costa'
+curl -i 'http://localhost:8080/leaderboard?track_id=trk-costa&updated_after=2026-01-01T12:00:00Z'
+```
 
-Respuesta 200 cuando hubo cambios (o no se mandó cursor):
 ```json
 {
-  "success": true,
-  "data": {
-    "track_id": "valle-andino",
-    "changed": true,
-    "cursor": "2026-12-21T18:40:12.456123Z",
-    "entries": [
-      { "position": 1, "driver_id": "lucia-ferran", "driver_name": "Lucía Ferrán", "team_name": "Escudería Cóndor", "best_lap_ms": 77210, "best_lap_id": "…b01", "lap_count": 4, "points": 25 },
-      { "position": 2, "driver_id": "kenji-morioka", "driver_name": "Kenji Morioka", "team_name": "Aurora Racing", "best_lap_ms": 77950, "best_lap_id": "…b07", "lap_count": 2, "points": 18 },
-      { "position": 11, "driver_id": "diego-arrieta", "driver_name": "Diego Arrieta", "team_name": "Nébula Racing", "best_lap_ms": 84002, "best_lap_id": "…b19", "lap_count": 1, "points": 0 }
-    ]
-  },
-  "error": null
+  "track_id": "trk-costa",
+  "changed": true,
+  "server_time": "2026-01-01T12:00:00.000000Z",
+  "entries": [
+    { "position": 1, "driver_id": "drv-01", "best_lap_ms": 71234, "points": 25 }
+  ]
 }
 ```
 
-Respuesta 200 sin cambios: `{"success":true,"data":{"track_id":"valle-andino","changed":false,"cursor":"2026-12-21T18:40:12.456123Z","entries":[]},"error":null}`.
+- Sin `updated_after`, o si hay vueltas con `received_at` posterior, devuelve la clasificación completa.
+- Si no hay vueltas nuevas, devuelve `"changed": false` y `entries` vacío.
+- `server_time` es la hora del servidor antes de consultar, menos 5 segundos. El cliente la guarda y la envía como siguiente `updated_after`.
 
-- Se eligió 200 con `changed:false` y no un 304 porque un 304 no lleva cuerpo, y así el cliente igual recibe el nuevo cursor.
-- Errores:
-  - parámetros ilegibles → 400 `invalid_query`;
-  - falta `track_id` → 400 `missing_track_id`;
-  - `updated_after` no está en RFC 3339 → 400 `invalid_updated_after`;
-  - circuito desconocido → 404 `track_not_found`;
-  - base de datos caída → 503.
-- `cursor` es la marca lógica del último cambio del circuito, con microsegundos. El cliente la guarda tal cual y la devuelve en `updated_after`. Si el circuito no tiene vueltas, `cursor` es `null`, `changed` es `true` y `entries` está vacío; el cliente borra su cursor de ese circuito.
-- No hace falta paginar: la lista está acotada por el tamaño del catálogo (12 pilotos).
+| Caso | Código HTTP | `code` |
+|---|---|---|
+| Falta `track_id` | 400 | `missing_track_id` |
+| `updated_after` no es RFC 3339 | 400 | `invalid_updated_after` |
+| Parámetros ilegibles | 400 | `invalid_query` |
+| Circuito desconocido | 404 | `track_not_found` |
 
 ## GET /health
 
-Responde 200 `{"success":true,"data":{"status":"ok"},"error":null}`. Es solo de liveness. La usan el botón "Probar conexión" de la app y el navegador del celular.
+```bash
+curl -i http://localhost:8080/health
+```
 
-## Errores de cualquier ruta
+Responde `{"status":"ok"}`. Solo indica que el proceso está vivo.
 
-| Caso | Status | `code` |
+## Errores generales
+
+| Caso | Código HTTP | `code` |
 |---|---|---|
-| La ruta no existe | 404 | `route_not_found` |
-| La ruta existe, pero no con ese método | 405 | `method_not_allowed` |
+| JSON mal formado, campo faltante o desconocido | 400 | `invalid_body` |
+| Falta `Content-Type: application/json` | 415 | `unsupported_media_type` |
+| Cuerpo de más de 256 KiB | 413 | `payload_too_large` |
+| Ruta inexistente | 404 | `route_not_found` |
+| Método no permitido | 405 | `method_not_allowed` |
+| Base de datos caída | 503 | `storage_unavailable` |
+| Error interno | 500 | `internal_error` |
 
-## Identificadores válidos
+## Catálogo
 
-- **Circuitos:** `valle-andino`, `costa-azul`, `bosque-norte`, `desierto-rojo`.
-- **Pilotos:** `lucia-ferran`, `tomas-ibarra`, `kenji-morioka`, `amara-nwosu`, `elias-brandt`, `sofia-linares`, `rafael-quintero`, `nadia-volkova`, `matias-oyarzun`, `ingrid-haugland`, `diego-arrieta`, `chloe-marchand`.
+- **Circuitos:** `trk-andes`, `trk-costa`, `trk-bosque`.
+- **Pilotos:** de `drv-01` a `drv-12`.

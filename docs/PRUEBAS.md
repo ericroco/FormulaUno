@@ -4,9 +4,10 @@
 
 | Grupo | Cantidad | Necesita | Comando |
 |---|---|---|---|
-| Backend | 100 | Nada | `cargo test --manifest-path backend/Cargo.toml` |
-| PostgreSQL | 8 | Docker | Ver abajo |
-| App | 68 | Nada | `flutter test` dentro de `mobile` |
+| Backend | 89 | Nada | `cargo test` |
+| PostgreSQL | 7 | Docker | Ver abajo |
+| App | 73 | Nada | `flutter test` dentro de `mobile` |
+| App con backend real | 1 | Docker | Ver abajo |
 | Smoke test | 8 pasos | Docker | `.\scripts\smoke_test_backend.ps1` |
 
 `.\scripts\verificar_todo.ps1` ejecuta formato, clippy, análisis y las pruebas que no necesitan Docker.
@@ -15,10 +16,17 @@ Para las pruebas de PostgreSQL, reemplaza `<clave>` por la de tu `.env`:
 
 ```powershell
 $env:DATABASE_URL = "postgres://formula_uno:<clave>@127.0.0.1:5434/formula_uno"
-cargo test --manifest-path backend/Cargo.toml -- --ignored
+cargo test -- --ignored
 ```
 
-Cada una crea su propia base temporal y no toca las vueltas guardadas. El smoke test sí agrega vueltas a la base local.
+Para probar la app contra el backend levantado:
+
+```powershell
+cd mobile
+flutter test test/features/sync/real_backend_test.dart --dart-define=E2E_API_URL=http://127.0.0.1:8080
+```
+
+Cada prueba de PostgreSQL crea su propia base temporal y no toca las vueltas guardadas. El smoke test y la prueba con backend real sí agregan vueltas a la base local.
 
 ## Qué se comprueba
 
@@ -28,29 +36,20 @@ Cada una crea su propia base temporal y no toca las vueltas guardadas. El smoke 
 
 **HTTP.** Códigos 200, 201, 400, 404, 405, 409, 413, 415, 422 y 503, y que un elemento inválido no afecte al resto del lote.
 
-**PostgreSQL.** Migraciones, inserciones simultáneas, y que el cursor avance aunque el reloj retroceda.
+**PostgreSQL.** Migraciones, inserciones simultáneas, el mismo lote enviado dos veces y detección de vueltas nuevas.
 
 **Fronteras.** Que `business` no use `axum` ni `sqlx`, y que las otras capas no se crucen.
 
-**App.** Vueltas que sobreviven al reinicio, cortes de red a mitad de la sincronización, doble toque, cambio de servidor, `https://` por error, fallos de SQLite y fallos de la escena 3D.
+**App.** Vueltas que sobreviven al reinicio, cortes de red a mitad de la sincronización, doble toque, cambio de servidor, `https://` por error, fallos de SQLite, clasificación provisional y modelo 3D ausente o que no carga.
 
 ## Cobertura
 
-Medida por líneas el 22 de diciembre de 2026. La meta es 80 %.
-
-| Parte | Resultado |
-|---|---|
-| Backend, `business` | Entre 93 % y 100 % por archivo |
-| Backend, `presentation` | Entre 81 % y 100 % por archivo |
-| Backend completo | 74 %, sin contar las pruebas de PostgreSQL |
-| App, dominio y datos | 88 % |
-
-El total del backend baja porque `persistence`, `startup.rs` y `main.rs` solo se ejecutan con Docker: los cubren las pruebas de PostgreSQL y el smoke test. La cobertura de la app se midió antes de las últimas correcciones, que agregaron nueve pruebas.
+La meta es 80 %. Para medirla:
 
 ```powershell
 rustup component add llvm-tools-preview
 cargo install cargo-llvm-cov
-cargo llvm-cov --manifest-path backend/Cargo.toml --summary-only
+cargo llvm-cov --summary-only
 cd mobile
 flutter test --coverage
 ```
@@ -59,17 +58,17 @@ Flutter deja su resultado en `mobile/coverage/lcov.info`.
 
 ## Lista de comprobación en el celular
 
-Las pruebas automáticas reemplazan el visor 3D por uno simulado, así que esta lista es la única que confirma que la escena se ve en un teléfono real. **Está pendiente de ejecutar.**
+El modelo se comprobó en un navegador de escritorio sin internet, pero las pruebas automáticas reemplazan el visor por uno simulado. Esta lista es la única que confirma el comportamiento en un teléfono real. **Está pendiente de ejecutar.**
 
 - [ ] 1. Abrir `http://<IP-de-la-PC>:8080/health` en el navegador del celular.
 - [ ] 2. En Ajustes, escribir la dirección, probar la conexión y guardar.
-- [ ] 3. Activar el modo avión, con la Wi-Fi apagada, y abrir la app desde cero: la escena 3D carga.
-- [ ] 4. Pulsar Iniciar apenas se abre la app: la vuelta corre y el auto se mueve al cargar el modelo.
-- [ ] 5. Registrar tres vueltas: el contador marca 3.
-- [ ] 6. Cerrar la app a la fuerza y abrirla: siguen las tres pendientes.
+- [ ] 3. Activar el modo avión, con la Wi-Fi apagada, y abrir la app desde cero: el modelo 3D carga.
+- [ ] 4. Correr tres vueltas: se guardan solas y el contador marca 3.
+- [ ] 5. En Clasificación aparecen como provisionales.
+- [ ] 6. Cerrar la app a la fuerza y abrirla: siguen ahí.
 - [ ] 7. Pulsar Sincronizar sin red: aparece el aviso y siguen pendientes.
-- [ ] 8. Volver a conectar y sincronizar: pasan a sincronizadas y aparecen los puntos.
+- [ ] 8. Volver a conectar y sincronizar: dejan de ser provisionales.
 - [ ] 9. Sincronizar otra vez: avisa que no había vueltas pendientes.
 - [ ] 10. Ejecutar el smoke test en la PC y sincronizar: aparecen sus vueltas en Circuito Valle Andino.
 - [ ] 11. Activar el modo demostración, registrar la vuelta corrupta y sincronizar: queda rechazada con su motivo.
-- [ ] 12. Dejar la app en segundo plano unos minutos y volver: la escena 3D sigue visible o se recupera con Reintentar.
+- [ ] 12. Dejar la app en segundo plano unos minutos y volver: el modelo o la imagen siguen visibles.
