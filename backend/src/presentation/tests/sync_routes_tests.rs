@@ -107,3 +107,21 @@ async fn sync_batch_returns_503_when_storage_unavailable() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(error_code(&response), "storage_unavailable");
 }
+
+#[tokio::test]
+async fn sync_batch_rejects_ancient_recorded_at_without_failing_others() {
+    let (router, _) = test_router();
+    let valid: Value =
+        serde_json::from_str(&lap_json(LAP_ID, driver_slug(0), VALLE, 78_532)).expect("json");
+    let mut ancient = valid.clone();
+    ancient["id"] = json!("0f8b6c1e-6a4d-4c2b-9a51-3c1f2d7e9aff");
+    ancient["recorded_at"] = json!("-5000-01-01T00:00:00Z");
+    let (status, body) =
+        send_json(&router, "POST", "/sync/batch", batch(vec![ancient, valid])).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body["data"]["results"][0]["reason"]["code"],
+        "recorded_at_before_epoch"
+    );
+    assert_eq!(body["data"]["results"][1]["status"], "accepted");
+}

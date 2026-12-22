@@ -1,11 +1,9 @@
-use chrono::{DateTime, SubsecRound, Utc};
+use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use super::catalog::{Catalog, DriverId, TrackId};
 use super::lap_time::LapMs;
 use super::race_error::LapRejection;
-
-const RECORDED_AT_SUBSECOND_DIGITS: u16 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LapId(Uuid);
@@ -72,7 +70,7 @@ impl Lap {
             lap_ms: LapMs::try_new(lap_ms)?,
             driver_id: DriverId::parse(driver_id)?,
             track_id: TrackId::parse(track_id)?,
-            recorded_at: recorded_at.trunc_subsecs(RECORDED_AT_SUBSECOND_DIGITS),
+            recorded_at: normalize_recorded_at(recorded_at)?,
         })
     }
 
@@ -102,6 +100,12 @@ impl Lap {
     pub fn recorded_at(&self) -> DateTime<Utc> {
         self.recorded_at
     }
+}
+
+fn normalize_recorded_at(recorded_at: DateTime<Utc>) -> Result<DateTime<Utc>, LapRejection> {
+    DateTime::from_timestamp_millis(recorded_at.timestamp_millis())
+        .filter(|normalized| *normalized >= DateTime::UNIX_EPOCH)
+        .ok_or(LapRejection::RecordedAtBeforeEpoch(recorded_at))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

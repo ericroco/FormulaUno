@@ -49,7 +49,8 @@ pub fn status_for_rejection(rejection: &LapRejection) -> StatusCode {
         | LapRejection::InvalidDriverId(_)
         | LapRejection::InvalidTrackId(_)
         | LapRejection::UnknownDriver(_)
-        | LapRejection::UnknownTrack(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        | LapRejection::UnknownTrack(_)
+        | LapRejection::RecordedAtBeforeEpoch(_) => StatusCode::UNPROCESSABLE_ENTITY,
     }
 }
 
@@ -62,6 +63,7 @@ pub fn code_for_rejection(rejection: &LapRejection) -> &'static str {
         LapRejection::InvalidTrackId(_) => "invalid_track_id",
         LapRejection::UnknownDriver(_) => "unknown_driver",
         LapRejection::UnknownTrack(_) => "unknown_track",
+        LapRejection::RecordedAtBeforeEpoch(_) => "recorded_at_before_epoch",
         LapRejection::LapIdConflict(_) => "lap_id_conflict",
     }
 }

@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use super::lap_time::{LAP_MS_EXCLUSIVE_MINIMUM, LAP_MS_INCLUSIVE_MAXIMUM};
@@ -18,6 +19,8 @@ pub enum LapRejection {
     UnknownDriver(String),
     #[error("circuito desconocido: {0}")]
     UnknownTrack(String),
+    #[error("recorded_at no puede ser anterior a 1970-01-01T00:00:00Z (recibido: {0})")]
+    RecordedAtBeforeEpoch(DateTime<Utc>),
     #[error("ya existe una vuelta con id {0} y contenido distinto")]
     LapIdConflict(Uuid),
 }

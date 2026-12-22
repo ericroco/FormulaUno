@@ -1,4 +1,4 @@
-use chrono::TimeDelta;
+use chrono::{DateTime, TimeDelta, Utc};
 use uuid::Uuid;
 
 use super::fixtures::{COSTA, VALLE, driver_slug, instant, sample_catalog, submission};
@@ -136,4 +136,31 @@ fn reports_first_violation_in_fixed_order() {
         Lap::validate(&submission(1, "MAL", "MAL", 50_000), &catalog),
         Err(LapRejection::InvalidDriverId("MAL".to_owned()))
     );
+}
+
+#[test]
+fn rejects_recorded_at_before_unix_epoch() {
+    let ancient_submission = LapSubmission {
+        recorded_at: DateTime::UNIX_EPOCH - TimeDelta::milliseconds(1),
+        ..submission(1, driver_slug(0), VALLE, 78_532)
+    };
+    assert!(matches!(
+        Lap::validate(&ancient_submission, &sample_catalog()),
+        Err(LapRejection::RecordedAtBeforeEpoch(_))
+    ));
+}
+
+#[test]
+fn normalizes_leap_second_to_the_instant_postgres_stores() {
+    let parse = |raw: &str| {
+        DateTime::parse_from_rfc3339(raw)
+            .expect("fecha de prueba")
+            .with_timezone(&Utc)
+    };
+    let leap_submission = LapSubmission {
+        recorded_at: parse("2016-12-31T23:59:60Z"),
+        ..submission(1, driver_slug(0), VALLE, 78_532)
+    };
+    let lap = Lap::validate(&leap_submission, &sample_catalog()).expect("vuelta válida");
+    assert_eq!(lap.recorded_at(), parse("2017-01-01T00:00:00Z"));
 }

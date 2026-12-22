@@ -29,3 +29,12 @@ async fn unknown_route_returns_404_envelope() {
     assert_eq!(body["success"], false);
     assert_eq!(body["error"]["code"], "route_not_found");
 }
+
+#[tokio::test]
+async fn wrong_method_returns_405_envelope() {
+    let (router, _) = test_router();
+    let (status, body) = get(&router, "/laps").await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(body["success"], false);
+    assert_eq!(body["error"]["code"], "method_not_allowed");
+}
