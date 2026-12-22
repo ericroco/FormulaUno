@@ -1,5 +1,5 @@
 mod api_error;
-mod envelope;
+mod error_body;
 mod health_handler;
 mod lap_dto;
 mod lap_handler;

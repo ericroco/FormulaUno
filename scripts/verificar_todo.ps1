@@ -1,6 +1,5 @@
 $ErrorActionPreference = "Stop"
 $projectRoot = Split-Path $PSScriptRoot -Parent
-$backendDirectory = Join-Path $projectRoot "backend"
 $mobileDirectory = Join-Path $projectRoot "mobile"
 
 function Invoke-Step {
@@ -24,9 +23,9 @@ function Invoke-Step {
     }
 }
 
-Invoke-Step -Name "cargo fmt" -Directory $backendDirectory -Command "cargo" -Arguments @("fmt", "--check")
-Invoke-Step -Name "cargo clippy" -Directory $backendDirectory -Command "cargo" -Arguments @("clippy", "--all-targets", "--", "-D", "warnings")
-Invoke-Step -Name "cargo test" -Directory $backendDirectory -Command "cargo" -Arguments @("test")
+Invoke-Step -Name "cargo fmt" -Directory $projectRoot -Command "cargo" -Arguments @("fmt", "--all", "--check")
+Invoke-Step -Name "cargo clippy" -Directory $projectRoot -Command "cargo" -Arguments @("clippy", "--all-targets", "--", "-D", "warnings")
+Invoke-Step -Name "cargo test" -Directory $projectRoot -Command "cargo" -Arguments @("test")
 Invoke-Step -Name "flutter analyze" -Directory $mobileDirectory -Command "flutter" -Arguments @("analyze")
 Invoke-Step -Name "flutter test" -Directory $mobileDirectory -Command "flutter" -Arguments @("test")
 

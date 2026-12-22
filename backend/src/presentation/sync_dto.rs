@@ -1,17 +1,16 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use uuid::Uuid;
 
-use super::api_error::{ApiError, rejection_body};
-use super::envelope::ApiErrorBody;
+use super::api_error::{ApiError, code_for_rejection};
 use super::lap_dto::LapRequest;
 use crate::business::{LapSubmission, LapSyncOutcome};
 
-pub const MAX_LAPS_PER_SYNC_BATCH: usize = 200;
+pub const MAX_LAPS_PER_SYNC_BATCH: usize = 500;
 
 const STATUS_ACCEPTED: &str = "accepted";
 const STATUS_DUPLICATE: &str = "duplicate";
 const STATUS_REJECTED: &str = "rejected";
+const REASON_INVALID_FORMAT: &str = "invalid_format";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -21,14 +20,8 @@ pub struct SyncBatchRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BatchSlot {
-    Valid {
-        index: usize,
-    },
-    Malformed {
-        index: usize,
-        raw_id: Option<Uuid>,
-        message: String,
-    },
+    Valid,
+    Malformed { raw_id: Option<String> },
 }
 
 #[derive(Debug)]
@@ -39,52 +32,31 @@ pub struct ParsedBatch {
 
 #[derive(Debug, Serialize)]
 pub struct SyncItemResult {
-    pub index: usize,
-    pub id: Option<Uuid>,
+    pub id: Option<String>,
     pub status: &'static str,
-    pub reason: Option<ApiErrorBody>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct SyncSummary {
-    pub accepted: usize,
-    pub duplicate: usize,
-    pub rejected: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<&'static str>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct SyncBatchResponse {
-    pub summary: SyncSummary,
     pub results: Vec<SyncItemResult>,
 }
 
 pub fn parse_batch_items(items: Vec<Value>) -> ParsedBatch {
-    let (slots, maybe_submissions): (Vec<BatchSlot>, Vec<Option<LapSubmission>>) = items
-        .into_iter()
-        .enumerate()
-        .map(|(index, value)| parse_item(index, value))
-        .unzip();
+    let (slots, maybe_submissions): (Vec<BatchSlot>, Vec<Option<LapSubmission>>) =
+        items.into_iter().map(parse_item).unzip();
     ParsedBatch {
         slots,
         submissions: maybe_submissions.into_iter().flatten().collect(),
     }
 }
 
-fn parse_item(index: usize, value: Value) -> (BatchSlot, Option<LapSubmission>) {
-    let raw_id = value
-        .get("id")
-        .and_then(Value::as_str)
-        .and_then(|raw| Uuid::parse_str(raw).ok());
+fn parse_item(value: Value) -> (BatchSlot, Option<LapSubmission>) {
+    let raw_id = value.get("id").and_then(Value::as_str).map(str::to_owned);
     match serde_json::from_value::<LapRequest>(value) {
-        Ok(request) => (BatchSlot::Valid { index }, Some(request.into())),
-        Err(error) => (
-            BatchSlot::Malformed {
-                index,
-                raw_id,
-                message: error.to_string(),
-            },
-            None,
-        ),
+        Ok(request) => (BatchSlot::Valid, Some(request.into())),
+        Err(_) => (BatchSlot::Malformed { raw_id }, None),
     }
 }
 
@@ -95,74 +67,36 @@ pub fn merge_batch_results(
     let mut remaining_outcomes = outcomes.into_iter();
     let results = slots
         .into_iter()
-        .map(|slot| slot_result(slot, &mut remaining_outcomes))
+        .map(|slot| match slot {
+            BatchSlot::Malformed { raw_id } => Ok(SyncItemResult {
+                id: raw_id,
+                status: STATUS_REJECTED,
+                reason: Some(REASON_INVALID_FORMAT),
+            }),
+            BatchSlot::Valid => remaining_outcomes
+                .next()
+                .map(outcome_result)
+                .ok_or_else(|| {
+                    ApiError::internal("el lote devolvió menos resultados que vueltas válidas")
+                }),
+        })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(SyncBatchResponse {
-        summary: summarize(&results),
-        results,
-    })
+    Ok(SyncBatchResponse { results })
 }
 
-fn slot_result(
-    slot: BatchSlot,
-    remaining_outcomes: &mut impl Iterator<Item = LapSyncOutcome>,
-) -> Result<SyncItemResult, ApiError> {
-    match slot {
-        BatchSlot::Malformed {
-            index,
-            raw_id,
-            message,
-        } => Ok(SyncItemResult {
-            index,
-            id: raw_id,
-            status: STATUS_REJECTED,
-            reason: Some(ApiErrorBody {
-                code: "invalid_format".to_owned(),
-                message,
-            }),
-        }),
-        BatchSlot::Valid { index } => remaining_outcomes
-            .next()
-            .map(|outcome| outcome_result(index, outcome))
-            .ok_or_else(|| {
-                ApiError::internal("el lote devolvió menos resultados que vueltas válidas")
-            }),
-    }
-}
-
-fn outcome_result(index: usize, outcome: LapSyncOutcome) -> SyncItemResult {
-    match outcome {
-        LapSyncOutcome::Accepted(lap_id) => SyncItemResult {
-            index,
-            id: Some(lap_id.as_uuid()),
-            status: STATUS_ACCEPTED,
-            reason: None,
-        },
-        LapSyncOutcome::Duplicate(lap_id) => SyncItemResult {
-            index,
-            id: Some(lap_id.as_uuid()),
-            status: STATUS_DUPLICATE,
-            reason: None,
-        },
-        LapSyncOutcome::Rejected { lap_id, rejection } => SyncItemResult {
-            index,
-            id: Some(lap_id),
-            status: STATUS_REJECTED,
-            reason: Some(rejection_body(&rejection)),
-        },
-    }
-}
-
-fn summarize(results: &[SyncItemResult]) -> SyncSummary {
-    let count = |status: &str| {
-        results
-            .iter()
-            .filter(|result| result.status == status)
-            .count()
+fn outcome_result(outcome: LapSyncOutcome) -> SyncItemResult {
+    let (lap_id, status, reason) = match outcome {
+        LapSyncOutcome::Accepted(lap_id) => (lap_id.as_uuid(), STATUS_ACCEPTED, None),
+        LapSyncOutcome::Duplicate(lap_id) => (lap_id.as_uuid(), STATUS_DUPLICATE, None),
+        LapSyncOutcome::Rejected { lap_id, rejection } => (
+            lap_id,
+            STATUS_REJECTED,
+            Some(code_for_rejection(&rejection)),
+        ),
     };
-    SyncSummary {
-        accepted: count(STATUS_ACCEPTED),
-        duplicate: count(STATUS_DUPLICATE),
-        rejected: count(STATUS_REJECTED),
+    SyncItemResult {
+        id: Some(lap_id.to_string()),
+        status,
+        reason,
     }
 }

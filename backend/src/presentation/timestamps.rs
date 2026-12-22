@@ -6,7 +6,7 @@ pub fn format_utc_millis(instant: DateTime<Utc>) -> String {
     instant.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-pub fn format_cursor_micros(instant: DateTime<Utc>) -> String {
+pub fn format_utc_micros(instant: DateTime<Utc>) -> String {
     instant.to_rfc3339_opts(SecondsFormat::Micros, true)
 }
 

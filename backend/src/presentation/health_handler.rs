@@ -3,15 +3,14 @@ use axum::http::StatusCode;
 use serde::Serialize;
 
 use super::api_error::ApiError;
-use super::envelope::ApiEnvelope;
 
 #[derive(Debug, Serialize)]
 pub struct HealthResponse {
     pub status: &'static str,
 }
 
-pub async fn health() -> Json<ApiEnvelope<HealthResponse>> {
-    Json(ApiEnvelope::ok(HealthResponse { status: "ok" }))
+pub async fn health() -> Json<HealthResponse> {
+    Json(HealthResponse { status: "ok" })
 }
 
 pub async fn method_not_allowed() -> ApiError {

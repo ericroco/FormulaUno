@@ -10,11 +10,6 @@ pub enum InsertOutcome {
     AlreadyExists(StoredLap),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TrackActivity {
-    pub last_change_at: Option<DateTime<Utc>>,
-}
-
 pub trait RaceRepository: Send + Sync + 'static {
     fn load_catalog(&self) -> impl Future<Output = Result<Catalog, RepositoryError>> + Send;
 
@@ -23,10 +18,13 @@ pub trait RaceRepository: Send + Sync + 'static {
         lap: &Lap,
     ) -> impl Future<Output = Result<InsertOutcome, RepositoryError>> + Send;
 
-    fn track_activity(
+    fn current_time(&self) -> impl Future<Output = Result<DateTime<Utc>, RepositoryError>> + Send;
+
+    fn has_laps_received_after(
         &self,
         track_id: &TrackId,
-    ) -> impl Future<Output = Result<TrackActivity, RepositoryError>> + Send;
+        instant: DateTime<Utc>,
+    ) -> impl Future<Output = Result<bool, RepositoryError>> + Send;
 
     fn laps_for_track(
         &self,

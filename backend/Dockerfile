@@ -1,8 +1,7 @@
 FROM rust:1-slim-trixie AS builder
 WORKDIR /app
-COPY Cargo.toml Cargo.lock build.rs ./
-COPY migrations ./migrations
-COPY src ./src
+COPY Cargo.toml Cargo.lock ./
+COPY backend ./backend
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/app/target \
     cargo build --release --locked && \

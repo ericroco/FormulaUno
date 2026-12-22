@@ -1,4 +1,4 @@
-use super::fixtures::{VALLE, driver_slug, lap_uuid, service_with_repository, submission};
+use super::fixtures::{ANDES, driver_slug, lap_uuid, service_with_repository, submission};
 use crate::business::{LapId, LapRejection, LapSyncOutcome, RaceError, RepositoryError};
 
 fn lap_id(number: u128) -> LapId {
@@ -9,14 +9,14 @@ fn lap_id(number: u128) -> LapId {
 async fn reports_accepted_duplicate_and_rejected_per_item_in_order() {
     let (service, _) = service_with_repository();
     service
-        .register_lap(submission(2, driver_slug(1), VALLE, 80_000))
+        .register_lap(submission(2, driver_slug(1), ANDES, 80_000))
         .await
         .expect("registro previo");
     let outcomes = service
         .sync_batch(vec![
-            submission(1, driver_slug(0), VALLE, 78_532),
-            submission(2, driver_slug(1), VALLE, 80_000),
-            submission(3, driver_slug(2), VALLE, 35_000),
+            submission(1, driver_slug(0), ANDES, 78_532),
+            submission(2, driver_slug(1), ANDES, 80_000),
+            submission(3, driver_slug(2), ANDES, 35_000),
         ])
         .await
         .expect("lote procesado");
@@ -38,8 +38,8 @@ async fn marks_second_occurrence_of_same_id_in_batch_as_duplicate() {
     let (service, repository) = service_with_repository();
     let outcomes = service
         .sync_batch(vec![
-            submission(1, driver_slug(0), VALLE, 78_532),
-            submission(1, driver_slug(0), VALLE, 78_532),
+            submission(1, driver_slug(0), ANDES, 78_532),
+            submission(1, driver_slug(0), ANDES, 78_532),
         ])
         .await
         .expect("lote procesado");
@@ -58,8 +58,8 @@ async fn rejects_conflicting_repeat_with_lap_id_conflict() {
     let (service, _) = service_with_repository();
     let outcomes = service
         .sync_batch(vec![
-            submission(1, driver_slug(0), VALLE, 78_532),
-            submission(1, driver_slug(0), VALLE, 79_999),
+            submission(1, driver_slug(0), ANDES, 78_532),
+            submission(1, driver_slug(0), ANDES, 79_999),
         ])
         .await
         .expect("lote procesado");
@@ -76,8 +76,8 @@ async fn rejects_conflicting_repeat_with_lap_id_conflict() {
 async fn resync_of_already_accepted_batch_reports_all_duplicates() {
     let (service, _) = service_with_repository();
     let batch = vec![
-        submission(1, driver_slug(0), VALLE, 78_532),
-        submission(2, driver_slug(1), VALLE, 80_000),
+        submission(1, driver_slug(0), ANDES, 78_532),
+        submission(2, driver_slug(1), ANDES, 80_000),
     ];
     service
         .sync_batch(batch.clone())
@@ -98,7 +98,7 @@ async fn aborts_with_error_when_repository_unavailable() {
     let (service, repository) = service_with_repository();
     repository.set_unavailable(true);
     let failure = service
-        .sync_batch(vec![submission(1, driver_slug(0), VALLE, 78_532)])
+        .sync_batch(vec![submission(1, driver_slug(0), ANDES, 78_532)])
         .await;
     assert!(matches!(
         failure,

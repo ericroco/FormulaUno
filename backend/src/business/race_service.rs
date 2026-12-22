@@ -1,11 +1,13 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 
 use super::catalog::{Catalog, TrackId};
 use super::lap::{Lap, LapSubmission};
-use super::leaderboard::{LeaderboardView, has_changes_since, rank_drivers};
+use super::leaderboard::{LeaderboardView, rank_drivers};
 use super::race_error::{LapRejection, RaceError};
 use super::race_repository::{InsertOutcome, RaceRepository};
 use super::sync_outcome::{LapRegistration, LapSyncOutcome};
+
+pub const SYNC_SAFETY_MARGIN: TimeDelta = TimeDelta::seconds(5);
 
 pub struct RaceService<R> {
     repository: R,
@@ -47,22 +49,25 @@ impl<R: RaceRepository> RaceService<R> {
     ) -> Result<LeaderboardView, RaceError> {
         let catalog = self.repository.load_catalog().await?;
         let track_id = known_track(raw_track_id, &catalog)?;
-        let activity = self.repository.track_activity(&track_id).await?;
-        let Some(cursor) = activity.last_change_at else {
-            return Ok(LeaderboardView::Changed {
-                track_id,
-                cursor: None,
-                entries: Vec::new(),
-            });
+        let server_time = self.repository.current_time().await? - SYNC_SAFETY_MARGIN;
+        let changed = match updated_after {
+            Some(instant) => {
+                self.repository
+                    .has_laps_received_after(&track_id, instant)
+                    .await?
+            }
+            None => true,
         };
-        if !has_changes_since(&activity, updated_after) {
-            return Ok(LeaderboardView::Unchanged { track_id, cursor });
-        }
-        let laps = self.repository.laps_for_track(&track_id).await?;
-        Ok(LeaderboardView::Changed {
-            entries: rank_drivers(&laps, &catalog),
+        let entries = if changed {
+            rank_drivers(&self.repository.laps_for_track(&track_id).await?)
+        } else {
+            Vec::new()
+        };
+        Ok(LeaderboardView {
             track_id,
-            cursor: Some(cursor),
+            changed,
+            server_time,
+            entries,
         })
     }
 

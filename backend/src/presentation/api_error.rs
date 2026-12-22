@@ -3,7 +3,7 @@ use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
-use super::envelope::{ApiEnvelope, ApiErrorBody};
+use super::error_body::{ApiErrorBody, ErrorResponse};
 use crate::business::{LapRejection, RaceError, RepositoryError};
 
 const STORAGE_UNAVAILABLE_MESSAGE: &str =
@@ -56,8 +56,8 @@ pub fn status_for_rejection(rejection: &LapRejection) -> StatusCode {
 
 pub fn code_for_rejection(rejection: &LapRejection) -> &'static str {
     match rejection {
-        LapRejection::LapMsBelowMinimum { .. } => "lap_ms_below_minimum",
-        LapRejection::LapMsAboveMaximum { .. } => "lap_ms_above_maximum",
+        LapRejection::LapMsBelowMinimum { .. } => "lap_too_fast",
+        LapRejection::LapMsAboveMaximum { .. } => "lap_too_slow",
         LapRejection::NilLapId => "nil_lap_id",
         LapRejection::InvalidDriverId(_) => "invalid_driver_id",
         LapRejection::InvalidTrackId(_) => "invalid_track_id",
@@ -65,13 +65,6 @@ pub fn code_for_rejection(rejection: &LapRejection) -> &'static str {
         LapRejection::UnknownTrack(_) => "unknown_track",
         LapRejection::RecordedAtBeforeEpoch(_) => "recorded_at_before_epoch",
         LapRejection::LapIdConflict(_) => "lap_id_conflict",
-    }
-}
-
-pub fn rejection_body(rejection: &LapRejection) -> ApiErrorBody {
-    ApiErrorBody {
-        code: code_for_rejection(rejection).to_owned(),
-        message: rejection.to_string(),
     }
 }
 
@@ -132,10 +125,12 @@ impl From<QueryRejection> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let body = ApiEnvelope::<()>::failure(ApiErrorBody {
-            code: self.code.to_owned(),
-            message: self.message,
-        });
+        let body = ErrorResponse {
+            error: ApiErrorBody {
+                code: self.code,
+                message: self.message,
+            },
+        };
         (self.status, Json(body)).into_response()
     }
 }

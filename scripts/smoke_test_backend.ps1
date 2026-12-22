@@ -30,7 +30,7 @@ function Invoke-Api {
     if ($bodyFile) { Remove-Item $bodyFile -Force }
     $parsed = $null
     if ($rawBody) { $parsed = $rawBody | ConvertFrom-Json }
-    return [pscustomobject]@{ Status = [int]$statusText; Body = $parsed }
+    return [pscustomobject]@{ Status = [int]$statusText; Body = $parsed; Raw = $rawBody }
 }
 
 function Assert-Equal {
@@ -55,17 +55,17 @@ Write-Host "Smoke test del backend en $BaseUrl"
 Write-Host "1. GET /health"
 $health = Invoke-Api -Method GET -Path "/health"
 Assert-Equal 200 $health.Status "status 200"
-Assert-Equal "ok" $health.Body.data.status "data.status = ok"
+Assert-Equal "ok" $health.Body.status "status = ok"
 
 Write-Host "2. POST /laps con vuelta nueva"
 $created = Invoke-Api -Method POST -Path "/laps" -Body (New-LapBody -LapId $lapId -LapMs 78532)
 Assert-Equal 201 $created.Status "status 201"
-Assert-Equal "created" $created.Body.data.outcome "outcome = created"
+Assert-Equal "created" $created.Body.outcome "outcome = created"
 
 Write-Host "3. POST /laps reintento idéntico (idempotencia)"
 $retried = Invoke-Api -Method POST -Path "/laps" -Body (New-LapBody -LapId $lapId -LapMs 78532)
 Assert-Equal 200 $retried.Status "status 200"
-Assert-Equal "already_registered" $retried.Body.data.outcome "outcome = already_registered"
+Assert-Equal "already_registered" $retried.Body.outcome "outcome = already_registered"
 
 Write-Host "4. POST /laps mismo UUID con otro tiempo"
 $conflict = Invoke-Api -Method POST -Path "/laps" -Body (New-LapBody -LapId $lapId -LapMs 79000)
@@ -75,26 +75,31 @@ Assert-Equal "lap_id_conflict" $conflict.Body.error.code "error.code = lap_id_co
 Write-Host "5. POST /laps con 35000 ms (regla anti-trampa)"
 $tooFast = Invoke-Api -Method POST -Path "/laps" -Body (New-LapBody -LapId ([guid]::NewGuid().ToString()) -LapMs 35000)
 Assert-Equal 422 $tooFast.Status "status 422"
-Assert-Equal "lap_ms_below_minimum" $tooFast.Body.error.code "error.code = lap_ms_below_minimum"
+Assert-Equal "lap_too_fast" $tooFast.Body.error.code "error.code = lap_too_fast"
 
 Write-Host "6. POST /sync/batch con lote mixto"
 $batchTemplate = [System.IO.File]::ReadAllText((Join-Path $fixturesDirectory "lote_mixto.template.json"), [System.Text.Encoding]::UTF8)
 $batchBody = $batchTemplate.Replace("__ID_NUEVA__", [guid]::NewGuid().ToString()).Replace("__ID_DUPLICADA__", $lapId).Replace("__ID_RECHAZADA__", [guid]::NewGuid().ToString())
 $batch = Invoke-Api -Method POST -Path "/sync/batch" -Body $batchBody
 Assert-Equal 200 $batch.Status "status 200"
-Assert-Equal 1 $batch.Body.data.summary.accepted "1 aceptada"
-Assert-Equal 1 $batch.Body.data.summary.duplicate "1 duplicada"
-Assert-Equal 1 $batch.Body.data.summary.rejected "1 rechazada"
+Assert-Equal "accepted" $batch.Body.results[0].status "1 aceptada"
+Assert-Equal "duplicate" $batch.Body.results[1].status "1 duplicada"
+Assert-Equal "rejected" $batch.Body.results[2].status "1 rechazada"
+Assert-Equal "lap_too_fast" $batch.Body.results[2].reason "reason = lap_too_fast"
+$resent = Invoke-Api -Method POST -Path "/sync/batch" -Body $batchBody
+Assert-Equal "duplicate" $resent.Body.results[0].status "reenviar el lote no crea duplicados"
 
-Write-Host "7. GET /leaderboard y cursor incremental"
-$board = Invoke-Api -Method GET -Path "/leaderboard?track_id=valle-andino"
+Write-Host "7. GET /leaderboard y updated_after"
+$board = Invoke-Api -Method GET -Path "/leaderboard?track_id=trk-andes"
 Assert-Equal 200 $board.Status "status 200"
-Assert-Equal $true $board.Body.data.changed "changed = true"
-Assert-Equal 25 $board.Body.data.entries[0].points "el primero suma 25 puntos"
-$cursor = [uri]::EscapeDataString($board.Body.data.cursor)
-$unchanged = Invoke-Api -Method GET -Path "/leaderboard?track_id=valle-andino&updated_after=$cursor"
+Assert-Equal $true $board.Body.changed "changed = true"
+Assert-Equal 25 $board.Body.entries[0].points "el primero suma 25 puntos"
+Start-Sleep -Seconds 6
+$current = Invoke-Api -Method GET -Path "/leaderboard?track_id=trk-andes"
+$serverTime = [regex]::Match($current.Raw, '"server_time":"([^"]+)"').Groups[1].Value
+$unchanged = Invoke-Api -Method GET -Path "/leaderboard?track_id=trk-andes&updated_after=$([uri]::EscapeDataString($serverTime))"
 Assert-Equal 200 $unchanged.Status "status 200"
-Assert-Equal $false $unchanged.Body.data.changed "changed = false con el cursor vigente"
+Assert-Equal $false $unchanged.Body.changed "changed = false sin vueltas nuevas"
 
 Write-Host "8. GET /leaderboard con circuito inexistente"
 $missing = Invoke-Api -Method GET -Path "/leaderboard?track_id=pista-fantasma"

@@ -1,11 +1,11 @@
 use chrono::{DateTime, Utc};
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::PgPool;
 
 use super::error_mapping::to_repository_error;
 use super::rows::{DriverRow, LapRow, TrackRow};
 use crate::business::{
     Catalog, Driver, InsertOutcome, Lap, LapId, RaceRepository, RepositoryError, StoredLap, Track,
-    TrackActivity, TrackId,
+    TrackId,
 };
 
 const SELECT_DRIVERS: &str =
@@ -13,20 +13,18 @@ const SELECT_DRIVERS: &str =
 
 const SELECT_TRACKS: &str = "SELECT id, display_name FROM tracks ORDER BY id";
 
-const ADVANCE_TRACK_MARKER: &str = "UPDATE tracks \
-     SET last_change_at = GREATEST(clock_timestamp(), last_change_at + interval '1 microsecond') \
-     WHERE id = $1 \
-     RETURNING last_change_at";
-
-const INSERT_LAP: &str = "INSERT INTO laps (id, driver_id, track_id, lap_ms, recorded_at, received_at) \
-     VALUES ($1, $2, $3, $4, $5, $6) \
+const INSERT_LAP: &str = "INSERT INTO laps (id, driver_id, track_id, lap_ms, recorded_at) \
+     VALUES ($1, $2, $3, $4, $5) \
      ON CONFLICT (id) DO NOTHING \
      RETURNING id, driver_id, track_id, lap_ms, recorded_at, received_at";
 
 const SELECT_LAP_BY_ID: &str =
     "SELECT id, driver_id, track_id, lap_ms, recorded_at, received_at FROM laps WHERE id = $1";
 
-const SELECT_TRACK_ACTIVITY: &str = "SELECT last_change_at FROM tracks WHERE id = $1";
+const SELECT_CURRENT_TIME: &str = "SELECT clock_timestamp()";
+
+const SELECT_HAS_LAPS_AFTER: &str =
+    "SELECT EXISTS (SELECT 1 FROM laps WHERE track_id = $1 AND received_at > $2)";
 
 const SELECT_LAPS_FOR_TRACK: &str = "SELECT id, driver_id, track_id, lap_ms, recorded_at, received_at FROM laps WHERE track_id = $1";
 
@@ -40,29 +38,7 @@ impl PgRaceRepository {
         Self { pool }
     }
 
-    async fn advance_track_marker(
-        transaction: &mut Transaction<'static, Postgres>,
-        track_id: &TrackId,
-    ) -> Result<DateTime<Utc>, RepositoryError> {
-        sqlx::query_scalar::<_, Option<DateTime<Utc>>>(ADVANCE_TRACK_MARKER)
-            .bind(track_id.as_str())
-            .fetch_optional(&mut **transaction)
-            .await
-            .map_err(to_repository_error)?
-            .flatten()
-            .ok_or_else(|| {
-                RepositoryError::CorruptRecord(format!(
-                    "el circuito {} no existe en la base",
-                    track_id.as_str()
-                ))
-            })
-    }
-
-    async fn insert_returning_row(
-        transaction: &mut Transaction<'static, Postgres>,
-        lap: &Lap,
-        received_at: DateTime<Utc>,
-    ) -> Result<Option<LapRow>, RepositoryError> {
+    async fn insert_returning_row(&self, lap: &Lap) -> Result<Option<LapRow>, RepositoryError> {
         let lap_ms = i32::try_from(lap.lap_ms().as_u32())
             .map_err(|_| RepositoryError::CorruptRecord("lap_ms no entra en INTEGER".to_owned()))?;
         sqlx::query_as::<_, LapRow>(INSERT_LAP)
@@ -71,8 +47,7 @@ impl PgRaceRepository {
             .bind(lap.track_id().as_str())
             .bind(lap_ms)
             .bind(lap.recorded_at())
-            .bind(received_at)
-            .fetch_optional(&mut **transaction)
+            .fetch_optional(&self.pool)
             .await
             .map_err(to_repository_error)
     }
@@ -115,30 +90,32 @@ impl RaceRepository for PgRaceRepository {
     }
 
     async fn insert_lap_if_absent(&self, lap: &Lap) -> Result<InsertOutcome, RepositoryError> {
-        let mut transaction = self.pool.begin().await.map_err(to_repository_error)?;
-        let received_at = Self::advance_track_marker(&mut transaction, lap.track_id()).await?;
-        match Self::insert_returning_row(&mut transaction, lap, received_at).await? {
-            Some(row) => {
-                transaction.commit().await.map_err(to_repository_error)?;
-                Ok(InsertOutcome::Inserted(StoredLap::try_from(row)?))
-            }
-            None => {
-                transaction.rollback().await.map_err(to_repository_error)?;
-                Ok(InsertOutcome::AlreadyExists(
-                    self.existing_lap(lap.id()).await?,
-                ))
-            }
+        match self.insert_returning_row(lap).await? {
+            Some(row) => Ok(InsertOutcome::Inserted(StoredLap::try_from(row)?)),
+            None => Ok(InsertOutcome::AlreadyExists(
+                self.existing_lap(lap.id()).await?,
+            )),
         }
     }
 
-    async fn track_activity(&self, track_id: &TrackId) -> Result<TrackActivity, RepositoryError> {
-        let last_change_at = sqlx::query_scalar::<_, Option<DateTime<Utc>>>(SELECT_TRACK_ACTIVITY)
-            .bind(track_id.as_str())
-            .fetch_optional(&self.pool)
+    async fn current_time(&self) -> Result<DateTime<Utc>, RepositoryError> {
+        sqlx::query_scalar::<_, DateTime<Utc>>(SELECT_CURRENT_TIME)
+            .fetch_one(&self.pool)
             .await
-            .map_err(to_repository_error)?
-            .flatten();
-        Ok(TrackActivity { last_change_at })
+            .map_err(to_repository_error)
+    }
+
+    async fn has_laps_received_after(
+        &self,
+        track_id: &TrackId,
+        instant: DateTime<Utc>,
+    ) -> Result<bool, RepositoryError> {
+        sqlx::query_scalar::<_, bool>(SELECT_HAS_LAPS_AFTER)
+            .bind(track_id.as_str())
+            .bind(instant)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(to_repository_error)
     }
 
     async fn laps_for_track(&self, track_id: &TrackId) -> Result<Vec<StoredLap>, RepositoryError> {

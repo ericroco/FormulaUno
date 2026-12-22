@@ -5,7 +5,6 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 
 use super::api_error::ApiError;
-use super::envelope::ApiEnvelope;
 use super::leaderboard_dto::{LeaderboardParams, LeaderboardResponse};
 use super::timestamps::parse_updated_after;
 use crate::business::{RaceRepository, RaceService};
@@ -13,7 +12,7 @@ use crate::business::{RaceRepository, RaceService};
 pub async fn leaderboard<R: RaceRepository>(
     State(service): State<Arc<RaceService<R>>>,
     params: Result<Query<LeaderboardParams>, QueryRejection>,
-) -> Result<Json<ApiEnvelope<LeaderboardResponse>>, ApiError> {
+) -> Result<Json<LeaderboardResponse>, ApiError> {
     let Query(params) = params?;
     let track_id = params
         .track_id
@@ -25,5 +24,5 @@ pub async fn leaderboard<R: RaceRepository>(
         .map(parse_updated_after)
         .transpose()?;
     let view = service.leaderboard(&track_id, updated_after).await?;
-    Ok(Json(ApiEnvelope::ok(LeaderboardResponse::from(view))))
+    Ok(Json(LeaderboardResponse::from(view)))
 }

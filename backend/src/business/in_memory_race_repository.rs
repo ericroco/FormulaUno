@@ -6,25 +6,14 @@ use chrono::{DateTime, TimeDelta, Utc};
 use super::catalog::{Catalog, TrackId};
 use super::lap::{Lap, LapId, StoredLap};
 use super::race_error::RepositoryError;
-use super::race_repository::{InsertOutcome, RaceRepository, TrackActivity};
+use super::race_repository::{InsertOutcome, RaceRepository};
 
 struct InMemoryState {
     catalog: Catalog,
     laps: BTreeMap<LapId, StoredLap>,
-    track_markers: BTreeMap<TrackId, DateTime<Utc>>,
     clock: DateTime<Utc>,
     unavailable: bool,
     laps_reads: usize,
-}
-
-impl InMemoryState {
-    fn next_marker(&mut self, track_id: &TrackId) -> DateTime<Utc> {
-        let marker = self.track_markers.get(track_id).map_or(self.clock, |last| {
-            self.clock.max(*last + TimeDelta::microseconds(1))
-        });
-        self.track_markers.insert(track_id.clone(), marker);
-        marker
-    }
 }
 
 #[derive(Clone)]
@@ -37,7 +26,6 @@ impl InMemoryRaceRepository {
         let state = InMemoryState {
             catalog,
             laps: BTreeMap::new(),
-            track_markers: BTreeMap::new(),
             clock: start,
             unavailable: false,
             laps_reads: 0,
@@ -61,13 +49,6 @@ impl InMemoryRaceRepository {
 
     pub fn stored_lap_count(&self) -> usize {
         self.state.lock().map_or(0, |state| state.laps.len())
-    }
-
-    pub fn track_marker(&self, track_id: &TrackId) -> Option<DateTime<Utc>> {
-        self.state
-            .lock()
-            .ok()
-            .and_then(|state| state.track_markers.get(track_id).copied())
     }
 
     pub fn laps_reads(&self) -> usize {
@@ -98,7 +79,7 @@ impl RaceRepository for InMemoryRaceRepository {
         if let Some(existing) = state.laps.get(&lap.id()) {
             return Ok(InsertOutcome::AlreadyExists(existing.clone()));
         }
-        let received_at = state.next_marker(lap.track_id());
+        let received_at = state.clock;
         let stored = StoredLap {
             lap: lap.clone(),
             received_at,
@@ -107,11 +88,20 @@ impl RaceRepository for InMemoryRaceRepository {
         Ok(InsertOutcome::Inserted(stored))
     }
 
-    async fn track_activity(&self, track_id: &TrackId) -> Result<TrackActivity, RepositoryError> {
-        let state = self.available_state()?;
-        Ok(TrackActivity {
-            last_change_at: state.track_markers.get(track_id).copied(),
-        })
+    async fn current_time(&self) -> Result<DateTime<Utc>, RepositoryError> {
+        Ok(self.available_state()?.clock)
+    }
+
+    async fn has_laps_received_after(
+        &self,
+        track_id: &TrackId,
+        instant: DateTime<Utc>,
+    ) -> Result<bool, RepositoryError> {
+        Ok(self
+            .available_state()?
+            .laps
+            .values()
+            .any(|stored| stored.lap.track_id() == track_id && stored.received_at > instant))
     }
 
     async fn laps_for_track(&self, track_id: &TrackId) -> Result<Vec<StoredLap>, RepositoryError> {
