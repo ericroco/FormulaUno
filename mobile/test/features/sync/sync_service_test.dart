@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:formula_uno/core/config/api_config.dart';
 import 'package:formula_uno/features/leaderboard/data/leaderboard_local_store.dart';
 import 'package:formula_uno/features/race/data/lap_local_store.dart';
 import 'package:formula_uno/features/race/domain/lap_record.dart';
@@ -13,8 +15,8 @@ import 'package:http/http.dart' as http;
 import '../../support/http_fakes.dart';
 import '../../support/test_database.dart';
 
-const valle = 'valle-andino';
-const costa = 'costa-azul';
+const valle = 'trk-andes';
+const costa = 'trk-costa';
 
 final class SyncHarness {
   SyncHarness._(this.laps, this.leaderboards, this.settings, this.requests);
@@ -26,7 +28,7 @@ final class SyncHarness {
 
   static Future<SyncHarness> create({bool configured = true}) async {
     final database = await openTestDatabase();
-    final settings = SettingsStore(database);
+    final settings = SettingsStore(database, defaultServerUrl: configured ? apiUrl : 'sin-esquema');
     if (configured) {
       await settings.saveServerUrl((ServerUrl.parse('http://192.168.1.50:8080') as ValidServerUrl).url);
     }
@@ -47,7 +49,7 @@ final class SyncHarness {
   Future<List<LapRecord>> savePending(int count, {int lapMs = 80000}) async {
     return [
       for (var index = 0; index < count; index++)
-        await laps.savePendingLap(driverId: 'lucia-ferran', trackId: valle, lapMs: lapMs),
+        await laps.savePendingLap(driverId: 'drv-01', trackId: valle, lapMs: lapMs),
     ];
   }
 
@@ -60,7 +62,7 @@ Future<http.Response> acceptAllAndEmptyBoard(http.Request request) async {
   if (request.url.path == '/sync/batch') {
     return jsonResponse(acceptAllBatch(request));
   }
-  return jsonResponse(leaderboardBody(trackId: request.url.queryParameters['track_id']!, changed: true, cursor: 'c1'));
+  return jsonResponse(leaderboardBody(trackId: request.url.queryParameters['track_id']!, changed: true, serverTime: 'c1'));
 }
 
 void main() {
@@ -78,17 +80,17 @@ void main() {
     final saved = await harness.savePending(1, lapMs: 35000);
     final service = harness.service((request) async {
       if (request.url.path == '/sync/batch') {
-        return jsonResponse(envelope({
-          'results': [itemResult(0, 'rejected', id: saved.single.id, reasonCode: 'lap_ms_below_minimum')],
-        }));
+        return jsonResponse({
+          'results': [itemResult(saved.single.id, 'rejected', reason: 'lap_too_fast')],
+        });
       }
-      return jsonResponse(leaderboardBody(trackId: valle, changed: true, cursor: 'c1'));
+      return jsonResponse(leaderboardBody(trackId: valle, changed: true, serverTime: 'c1'));
     });
     final report = await service.synchronize() as SyncCompleted;
     expect(report.rejected, 1);
     final unsynced = await harness.laps.unsyncedLapsForTrack(valle);
     expect(unsynced.single.syncStatus, SyncStatus.rejected);
-    expect(unsynced.single.rejectCode, 'lap_ms_below_minimum');
+    expect(unsynced.single.rejectCode, 'lap_too_fast');
   });
 
   test('keeps laps pending when the network fails', () async {
@@ -104,26 +106,26 @@ void main() {
     final harness = await SyncHarness.create();
     await harness.savePending(2);
     final service = harness.service((request) async {
-      return jsonResponse(errorEnvelope('storage_unavailable', 'sin base'), status: 503);
+      return jsonResponse(errorBody('storage_unavailable', 'sin base'), status: 503);
     });
     expect(await service.synchronize(), isA<SyncFailed>());
     expect(await harness.laps.pendingCount(), 2);
   });
 
-  test('120 pending laps generate 3 POST requests of 50, 50 and 20', () async {
+  test('1200 pending laps generate 3 POST requests of 500, 500 and 200', () async {
     final harness = await SyncHarness.create();
-    await harness.savePending(120);
+    await harness.savePending(1200);
     await harness.service(acceptAllAndEmptyBoard).synchronize();
     final sizes = [
       for (final request in harness.batchRequests) RegExp('"id"').allMatches(request.body).length,
     ];
-    expect(sizes, [50, 50, 20]);
+    expect(sizes, [500, 500, 200]);
     expect(await harness.laps.pendingCount(), 0);
   });
 
   test('when the second batch fails the first stays synced and the rest pending', () async {
     final harness = await SyncHarness.create();
-    await harness.savePending(120);
+    await harness.savePending(1200);
     var batchCalls = 0;
     final report = await harness.service((request) async {
       batchCalls++;
@@ -133,8 +135,8 @@ void main() {
       return jsonResponse(acceptAllBatch(request));
     }).synchronize();
     expect(report, isA<SyncFailed>());
-    expect((report as SyncFailed).syncedBeforeFailure, 50);
-    expect(await harness.laps.pendingCount(), 70);
+    expect((report as SyncFailed).syncedBeforeFailure, 500);
+    expect(await harness.laps.pendingCount(), 700);
   });
 
   test('omits updated_after on the first sync and sends the stored cursor afterwards', () async {
@@ -142,14 +144,14 @@ void main() {
     var cursorNumber = 0;
     final service = harness.service((request) async {
       cursorNumber++;
-      return jsonResponse(leaderboardBody(trackId: valle, changed: true, cursor: 'cursor-$cursorNumber'));
+      return jsonResponse(leaderboardBody(trackId: valle, changed: true, serverTime: 'cursor-$cursorNumber'));
     });
     await service.synchronize();
     await service.synchronize();
     final queries = harness.leaderboardRequests.map((r) => r.url.queryParameters).toList();
     expect(queries[0].containsKey('updated_after'), isFalse);
     expect(queries[1]['updated_after'], 'cursor-1');
-    expect(await harness.leaderboards.cursorForTrack(valle), 'cursor-2');
+    expect(await harness.leaderboards.serverTimeForTrack(valle), 'cursor-2');
   });
 
   test('changed:false advances the cursor without touching rows', () async {
@@ -158,13 +160,13 @@ void main() {
     final service = harness.service((request) async {
       call++;
       return call == 1
-          ? jsonResponse(leaderboardBody(trackId: valle, changed: true, cursor: 'c1', entries: [entryJson(1, 'lucia-ferran', 78000, 25)]))
-          : jsonResponse(leaderboardBody(trackId: valle, changed: false, cursor: 'c1'));
+          ? jsonResponse(leaderboardBody(trackId: valle, changed: true, serverTime: 'c1', entries: [entryJson(1, 'drv-01', 78000, 25)]))
+          : jsonResponse(leaderboardBody(trackId: valle, changed: false, serverTime: 'c1'));
     });
     await service.synchronize();
     await service.synchronize();
     expect(await harness.leaderboards.entriesForTrack(valle), hasLength(1));
-    expect(await harness.leaderboards.cursorForTrack(valle), 'c1');
+    expect(await harness.leaderboards.serverTimeForTrack(valle), 'c1');
   });
 
   test('changed:true replaces the rows', () async {
@@ -173,14 +175,14 @@ void main() {
     final service = harness.service((request) async {
       call++;
       final entries = call == 1
-          ? [entryJson(1, 'lucia-ferran', 78000, 25)]
-          : [entryJson(1, 'tomas-ibarra', 77000, 25), entryJson(2, 'lucia-ferran', 78000, 18)];
-      return jsonResponse(leaderboardBody(trackId: valle, changed: true, cursor: 'c$call', entries: entries));
+          ? [entryJson(1, 'drv-01', 78000, 25)]
+          : [entryJson(1, 'drv-02', 77000, 25), entryJson(2, 'drv-01', 78000, 18)];
+      return jsonResponse(leaderboardBody(trackId: valle, changed: true, serverTime: 'c$call', entries: entries));
     });
     await service.synchronize();
     await service.synchronize();
     final rows = await harness.leaderboards.entriesForTrack(valle);
-    expect(rows.map((row) => row.driverId), ['tomas-ibarra', 'lucia-ferran']);
+    expect(rows.map((row) => row.driverId), ['drv-02', 'drv-01']);
   });
 
   test('two concurrent calls produce a single POST', () async {
@@ -201,7 +203,7 @@ void main() {
     expect(service.isSyncing, isFalse);
   });
 
-  test('returns SyncNotConfigured without HTTP calls when there is no url', () async {
+  test('returns SyncNotConfigured without HTTP calls when the url is invalid', () async {
     final harness = await SyncHarness.create(configured: false);
     await harness.savePending(1);
     final report = await harness.service(acceptAllAndEmptyBoard).synchronize();
@@ -221,14 +223,14 @@ void main() {
     final service = harness.service((request) async {
       final trackId = request.url.queryParameters['track_id']!;
       if (trackId == valle) {
-        return jsonResponse(errorEnvelope('track_not_found', 'no existe'), status: 404);
+        return jsonResponse(errorBody('track_not_found', 'no existe'), status: 404);
       }
-      return jsonResponse(leaderboardBody(trackId: trackId, changed: true, cursor: 'c-costa'));
+      return jsonResponse(leaderboardBody(trackId: trackId, changed: true, serverTime: 'c-costa'));
     }, trackIds: const [valle, costa]);
     final report = await service.synchronize() as SyncCompleted;
     expect(report.trackWarnings, hasLength(1));
     expect(report.tracksUpdated, 1);
-    expect(await harness.leaderboards.cursorForTrack(costa), 'c-costa');
+    expect(await harness.leaderboards.serverTimeForTrack(costa), 'c-costa');
   });
 
   test('reports a local storage failure instead of throwing', () async {
@@ -237,7 +239,7 @@ void main() {
       laps: LapLocalStore(database),
       leaderboards: LeaderboardLocalStore(database),
       settings: SettingsStore(database),
-      httpClient: recordingClient(<http.Request>[], (request) async => jsonResponse(envelope({}))),
+      httpClient: recordingClient(<http.Request>[], (request) async => jsonResponse(<String, Object?>{})),
       trackIds: const [valle],
     );
     await database.close();
@@ -246,5 +248,35 @@ void main() {
 
     expect(report, isA<SyncFailed>().having((failed) => failed.userMessage, 'message', localStorageFailureMessage));
     expect(service.isSyncing, isFalse);
+  });
+
+  test('retrying after a lost response does not duplicate laps', () async {
+    final harness = await SyncHarness.create();
+    await harness.savePending(3);
+    final storedByServer = <String>{};
+    var batchCalls = 0;
+    final service = harness.service((request) async {
+      if (request.url.path != '/sync/batch') {
+        return acceptAllAndEmptyBoard(request);
+      }
+      batchCalls++;
+      final laps = (jsonDecode(request.body) as Map<String, Object?>)['laps']! as List<Object?>;
+      final results = [
+        for (final lap in laps.cast<Map<String, Object?>>())
+          itemResult(lap['id']! as String, storedByServer.add(lap['id']! as String) ? 'accepted' : 'duplicate'),
+      ];
+      if (batchCalls == 1) {
+        throw http.ClientException('se perdió la respuesta');
+      }
+      return jsonResponse({'results': results});
+    });
+
+    expect(await service.synchronize(), isA<SyncFailed>());
+    expect(await harness.laps.pendingCount(), 3);
+    final retry = await service.synchronize() as SyncCompleted;
+
+    expect(retry.duplicates, 3);
+    expect(storedByServer, hasLength(3));
+    expect(await harness.laps.pendingCount(), 0);
   });
 }

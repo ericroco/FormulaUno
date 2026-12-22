@@ -21,19 +21,11 @@ enum LapItemStatus {
 
 @immutable
 final class LapItemResult {
-  const LapItemResult({
-    required this.index,
-    required this.status,
-    this.id,
-    this.reasonCode,
-    this.reasonMessage,
-  });
+  const LapItemResult({required this.id, required this.status, this.reason});
 
-  final int index;
-  final String? id;
+  final String id;
   final LapItemStatus status;
-  final String? reasonCode;
-  final String? reasonMessage;
+  final String? reason;
 }
 
 typedef ApiErrorBody = ({String? code, String? message});
@@ -49,31 +41,31 @@ Map<String, Object> lapToJson(LapRecord lap) {
 }
 
 List<LapItemResult> parseBatchResults(Object? decoded) {
-  final results = _successData(decoded)['results'];
+  final results = _jsonObject(decoded)['results'];
   if (results is! List<Object?>) {
-    throw const FormatException('la respuesta del lote no trae data.results');
+    throw const FormatException('la respuesta del lote no trae results');
   }
   return results.map(_parseItemResult).toList(growable: false);
 }
 
 LeaderboardSnapshot parseLeaderboard(Object? decoded, {required String requestedTrackId}) {
-  final data = _successData(decoded);
+  final data = _jsonObject(decoded);
   final changed = data['changed'];
-  final cursor = data['cursor'];
+  final serverTime = data['server_time'];
   final entries = data['entries'];
-  if (changed is! bool || entries is! List<Object?> || (cursor != null && cursor is! String)) {
-    throw const FormatException('la clasificación no trae changed, cursor o entries válidos');
+  if (changed is! bool || entries is! List<Object?> || serverTime is! String) {
+    throw const FormatException('la clasificación no trae changed, server_time o entries válidos');
   }
   return LeaderboardSnapshot(
     trackId: requestedTrackId,
     changed: changed,
-    cursor: cursor as String?,
+    serverTime: serverTime,
     entries: entries.map(_parseEntry).toList(growable: false),
   );
 }
 
 void parseHealth(Object? decoded) {
-  if (_successData(decoded)['status'] != 'ok') {
+  if (_jsonObject(decoded)['status'] != 'ok') {
     throw const FormatException('/health no respondió status ok');
   }
 }
@@ -86,30 +78,19 @@ ApiErrorBody parseErrorBody(Object? decoded) {
   return (code: null, message: null);
 }
 
-Map<String, Object?> _successData(Object? decoded) {
-  if (decoded is Map<String, Object?> && decoded['success'] == true && decoded['data'] is Map<String, Object?>) {
-    return decoded['data']! as Map<String, Object?>;
+Map<String, Object?> _jsonObject(Object? decoded) {
+  if (decoded is Map<String, Object?>) {
+    return decoded;
   }
-  throw const FormatException('la respuesta no tiene el sobre {success, data, error}');
+  throw const FormatException('la respuesta no es un objeto JSON');
 }
 
 LapItemResult _parseItemResult(Object? item) {
-  if (item is! Map<String, Object?>) {
-    throw const FormatException('resultado de lote inválido');
-  }
-  final index = item['index'];
-  final status = item['status'];
-  if (index is! int || status is! String) {
-    throw const FormatException('resultado de lote sin index o status');
-  }
-  final reason = item['reason'];
-  final reasonFields = reason is Map<String, Object?> ? reason : const <String, Object?>{};
+  final result = _jsonObject(item);
   return LapItemResult(
-    index: index,
-    id: _optionalString(item['id']),
-    status: LapItemStatus.fromWire(status),
-    reasonCode: _optionalString(reasonFields['code']),
-    reasonMessage: _optionalString(reasonFields['message']),
+    id: _requiredString(result, 'id'),
+    status: LapItemStatus.fromWire(_requiredString(result, 'status')),
+    reason: _optionalString(result['reason']),
   );
 }
 
@@ -120,11 +101,7 @@ LeaderboardEntry _parseEntry(Object? item) {
   return LeaderboardEntry(
     position: _requiredInt(item, 'position'),
     driverId: _requiredString(item, 'driver_id'),
-    driverName: _requiredString(item, 'driver_name'),
-    teamName: _requiredString(item, 'team_name'),
     bestLapMs: _requiredInt(item, 'best_lap_ms'),
-    bestLapId: _requiredString(item, 'best_lap_id'),
-    lapCount: _requiredInt(item, 'lap_count'),
     points: _requiredInt(item, 'points'),
   );
 }

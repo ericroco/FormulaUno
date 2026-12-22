@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/catalog/race_catalog.dart';
 import '../../../../core/formatting/lap_time_format.dart';
 import '../../../race/domain/lap_record.dart';
+import '../../../race/domain/rejection_reason.dart';
 import '../../../race/ui/widgets/sync_status_chip.dart';
 
 class UnsyncedLapsSection extends StatelessWidget {
@@ -19,14 +20,14 @@ class UnsyncedLapsSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text('Tus vueltas sin sincronizar', style: Theme.of(context).textTheme.titleMedium),
-        const Text('No tienen posición ni puntos: los calcula el servidor al sincronizar.'),
+        const Text('Las pendientes cuentan como provisionales hasta que el servidor las confirme.'),
         for (final lap in laps)
           ListTile(
             contentPadding: EdgeInsets.zero,
             title: Text('${driverNameFor(lap.driverId)} · ${formatLapTime(lap.lapMs)}'),
             subtitle: Text(
               lap.syncStatus == SyncStatus.rejected
-                  ? 'Motivo: ${lap.rejectMessage ?? lap.rejectCode ?? 'sin detalle'}'
+                  ? 'Motivo: ${describeRejection(lap.rejectCode)}'
                   : 'Guardada en el celular',
             ),
             trailing: SyncStatusChip(status: lap.syncStatus),

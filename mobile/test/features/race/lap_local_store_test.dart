@@ -20,7 +20,7 @@ void main() {
   test('saves the lap as pending with a v4 uuid and recorded_at', () async {
     final instant = DateTime.utc(2026, 12, 21, 18, 25, 1, 123);
     final store = LapLocalStore(await openTestDatabase(), now: () => instant);
-    final lap = await store.savePendingLap(driverId: 'lucia-ferran', trackId: 'valle-andino', lapMs: 78532);
+    final lap = await store.savePendingLap(driverId: 'drv-01', trackId: 'trk-andes', lapMs: 78532);
     expect(lap.id, matches(_uuidV4));
     expect(lap.syncStatus, SyncStatus.pending);
     expect(lap.recordedAt, instant);
@@ -33,8 +33,8 @@ void main() {
     final path = p.join(directory.path, 'laps.db');
     final firstSession = await openTestDatabase(path: path);
     final saved = await LapLocalStore(firstSession).savePendingLap(
-      driverId: 'kenji-morioka',
-      trackId: 'costa-azul',
+      driverId: 'drv-03',
+      trackId: 'trk-costa',
       lapMs: 91000,
     );
     await firstSession.close();
@@ -51,12 +51,11 @@ void main() {
       DateTime.utc(2026, 12, 21, 10, 0, 1),
       DateTime.utc(2026, 12, 21, 10, 0, 3),
     ]);
-    final later = await store.savePendingLap(driverId: 'lucia-ferran', trackId: 'valle-andino', lapMs: 80000);
-    final earlier = await store.savePendingLap(driverId: 'lucia-ferran', trackId: 'valle-andino', lapMs: 81000);
-    final synced = await store.savePendingLap(driverId: 'lucia-ferran', trackId: 'valle-andino', lapMs: 82000);
+    final later = await store.savePendingLap(driverId: 'drv-01', trackId: 'trk-andes', lapMs: 80000);
+    final earlier = await store.savePendingLap(driverId: 'drv-01', trackId: 'trk-andes', lapMs: 81000);
+    final synced = await store.savePendingLap(driverId: 'drv-01', trackId: 'trk-andes', lapMs: 82000);
     await store.applyBatchResults(
-      [synced],
-      [const LapItemResult(index: 0, status: LapItemStatus.accepted)],
+      [LapItemResult(id: synced.id, status: LapItemStatus.accepted)],
       DateTime.utc(2026, 12, 21, 11),
     );
     expect(await store.pendingLaps(), [earlier, later]);
@@ -64,21 +63,18 @@ void main() {
 
   test('applyBatchResults marks accepted and duplicate as synced and rejected with reason', () async {
     final store = LapLocalStore(await openTestDatabase());
-    final accepted = await store.savePendingLap(driverId: 'lucia-ferran', trackId: 'valle-andino', lapMs: 80000);
-    final duplicate = await store.savePendingLap(driverId: 'tomas-ibarra', trackId: 'valle-andino', lapMs: 81000);
-    final rejected = await store.savePendingLap(driverId: 'amara-nwosu', trackId: 'valle-andino', lapMs: 35000);
+    final accepted = await store.savePendingLap(driverId: 'drv-01', trackId: 'trk-andes', lapMs: 80000);
+    final duplicate = await store.savePendingLap(driverId: 'drv-02', trackId: 'trk-andes', lapMs: 81000);
+    final rejected = await store.savePendingLap(driverId: 'drv-04', trackId: 'trk-andes', lapMs: 35000);
     final syncedAt = DateTime.utc(2026, 12, 21, 12);
     await store.applyBatchResults(
-      [accepted, duplicate, rejected],
       [
-        LapItemResult(index: 0, id: accepted.id, status: LapItemStatus.accepted),
-        LapItemResult(index: 1, id: duplicate.id, status: LapItemStatus.duplicate),
+        LapItemResult(id: accepted.id, status: LapItemStatus.accepted),
+        LapItemResult(id: duplicate.id, status: LapItemStatus.duplicate),
         LapItemResult(
-          index: 2,
           id: rejected.id,
           status: LapItemStatus.rejected,
-          reasonCode: 'lap_ms_below_minimum',
-          reasonMessage: 'lap_ms debe ser mayor que 40000 ms',
+          reason: 'lap_too_fast',
         ),
       ],
       syncedAt,
@@ -88,23 +84,28 @@ void main() {
     expect(recent[accepted.id]!.syncedAt, syncedAt);
     expect(recent[duplicate.id]!.syncStatus, SyncStatus.synced);
     expect(recent[rejected.id]!.syncStatus, SyncStatus.rejected);
-    expect(recent[rejected.id]!.rejectCode, 'lap_ms_below_minimum');
-    expect(await store.unsyncedLapsForTrack('valle-andino'), [recent[rejected.id]]);
+    expect(recent[rejected.id]!.rejectCode, 'lap_too_fast');
+    expect(await store.unsyncedLapsForTrack('trk-andes'), [recent[rejected.id]]);
   });
 
-  test('associates results by index when the id is missing and ignores mismatched ids', () async {
+  test('laps without a result and unknown ids are left untouched', () async {
     final store = LapLocalStore(await openTestDatabase());
-    final first = await store.savePendingLap(driverId: 'lucia-ferran', trackId: 'valle-andino', lapMs: 80000);
-    final second = await store.savePendingLap(driverId: 'tomas-ibarra', trackId: 'valle-andino', lapMs: 81000);
+    final lap = await store.savePendingLap(driverId: 'drv-01', trackId: 'trk-andes', lapMs: 80000);
     await store.applyBatchResults(
-      [first, second],
-      [
-        const LapItemResult(index: 0, status: LapItemStatus.accepted),
-        const LapItemResult(index: 1, id: 'otro-id', status: LapItemStatus.accepted),
-        const LapItemResult(index: 7, status: LapItemStatus.accepted),
-      ],
+      [const LapItemResult(id: 'otro-id', status: LapItemStatus.accepted)],
       DateTime.utc(2026, 12, 21, 12),
     );
-    expect(await store.pendingLaps(), [second]);
+    expect(await store.pendingLaps(), [lap]);
+  });
+
+  test('keeps showing synced laps until a newer leaderboard is downloaded', () async {
+    final store = LapLocalStore(await openTestDatabase());
+    final lap = await store.savePendingLap(driverId: 'drv-01', trackId: 'trk-andes', lapMs: 80000);
+    final syncedAt = DateTime.utc(2026, 12, 21, 12);
+    await store.applyBatchResults([LapItemResult(id: lap.id, status: LapItemStatus.accepted)], syncedAt);
+    final before = syncedAt.subtract(const Duration(minutes: 1));
+    expect(await store.lapsMissingFromLeaderboard('trk-andes'), hasLength(1));
+    expect(await store.lapsMissingFromLeaderboard('trk-andes', downloadedAt: before), hasLength(1));
+    expect(await store.lapsMissingFromLeaderboard('trk-andes', downloadedAt: syncedAt), isEmpty);
   });
 }

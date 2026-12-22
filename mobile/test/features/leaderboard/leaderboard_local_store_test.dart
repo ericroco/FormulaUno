@@ -9,11 +9,7 @@ LeaderboardEntry entry(int position, String driverId, int bestLapMs) {
   return LeaderboardEntry(
     position: position,
     driverId: driverId,
-    driverName: 'Piloto $driverId',
-    teamName: 'Equipo',
     bestLapMs: bestLapMs,
-    bestLapId: 'lap-$position',
-    lapCount: 1,
     points: position == 1 ? 25 : 18,
   );
 }
@@ -23,53 +19,38 @@ void main() {
     final store = LeaderboardLocalStore(await openTestDatabase());
     final syncedAt = DateTime.utc(2026, 12, 21, 18, 40);
     await store.replaceTrackSnapshot(
-      snapshot: LeaderboardSnapshot(trackId: 'costa-azul', changed: true, cursor: 'c-costa', entries: [entry(1, 'kenji-morioka', 90000)]),
+      snapshot: LeaderboardSnapshot(trackId: 'trk-costa', changed: true, serverTime: 'c-costa', entries: [entry(1, 'drv-03', 90000)]),
       syncedAt: syncedAt,
     );
     await store.replaceTrackSnapshot(
-      snapshot: LeaderboardSnapshot(trackId: 'valle-andino', changed: true, cursor: 'c1', entries: [entry(1, 'lucia-ferran', 78000)]),
+      snapshot: LeaderboardSnapshot(trackId: 'trk-andes', changed: true, serverTime: 'c1', entries: [entry(1, 'drv-01', 78000)]),
       syncedAt: syncedAt,
     );
     await store.replaceTrackSnapshot(
       snapshot: LeaderboardSnapshot(
-        trackId: 'valle-andino',
+        trackId: 'trk-andes',
         changed: true,
-        cursor: 'c2',
-        entries: [entry(2, 'lucia-ferran', 78000), entry(1, 'tomas-ibarra', 77000)],
+        serverTime: 'c2',
+        entries: [entry(2, 'drv-01', 78000), entry(1, 'drv-02', 77000)],
       ),
       syncedAt: syncedAt,
     );
-    final valle = await store.entriesForTrack('valle-andino');
-    expect(valle.map((row) => row.driverId), ['tomas-ibarra', 'lucia-ferran']);
-    expect(await store.cursorForTrack('valle-andino'), 'c2');
-    expect(await store.entriesForTrack('costa-azul'), hasLength(1));
-    expect(await store.lastSyncedAt('valle-andino'), syncedAt);
+    final valle = await store.entriesForTrack('trk-andes');
+    expect(valle.map((row) => row.driverId), ['drv-02', 'drv-01']);
+    expect(await store.serverTimeForTrack('trk-andes'), 'c2');
+    expect(await store.entriesForTrack('trk-costa'), hasLength(1));
+    expect(await store.lastSyncedAt('trk-andes'), syncedAt);
   });
 
-  test('advanceCursor keeps the rows untouched', () async {
+  test('saveServerTime keeps the rows untouched', () async {
     final store = LeaderboardLocalStore(await openTestDatabase());
     await store.replaceTrackSnapshot(
-      snapshot: LeaderboardSnapshot(trackId: 'valle-andino', changed: true, cursor: 'c1', entries: [entry(1, 'lucia-ferran', 78000)]),
+      snapshot: LeaderboardSnapshot(trackId: 'trk-andes', changed: true, serverTime: 'c1', entries: [entry(1, 'drv-01', 78000)]),
       syncedAt: DateTime.utc(2026, 12, 21, 18),
     );
-    await store.advanceCursor(trackId: 'valle-andino', cursor: 'c9', syncedAt: DateTime.utc(2026, 12, 21, 19));
-    expect(await store.cursorForTrack('valle-andino'), 'c9');
-    expect(await store.entriesForTrack('valle-andino'), [entry(1, 'lucia-ferran', 78000)]);
-    expect(await store.lastSyncedAt('valle-andino'), DateTime.utc(2026, 12, 21, 19));
-  });
-
-  test('a snapshot without cursor clears rows but remembers the sync time', () async {
-    final store = LeaderboardLocalStore(await openTestDatabase());
-    await store.replaceTrackSnapshot(
-      snapshot: LeaderboardSnapshot(trackId: 'valle-andino', changed: true, cursor: 'c1', entries: [entry(1, 'lucia-ferran', 78000)]),
-      syncedAt: DateTime.utc(2026, 12, 21, 18),
-    );
-    await store.replaceTrackSnapshot(
-      snapshot: const LeaderboardSnapshot(trackId: 'valle-andino', changed: true, cursor: null, entries: []),
-      syncedAt: DateTime.utc(2026, 12, 21, 20),
-    );
-    expect(await store.entriesForTrack('valle-andino'), isEmpty);
-    expect(await store.cursorForTrack('valle-andino'), isNull);
-    expect(await store.lastSyncedAt('valle-andino'), DateTime.utc(2026, 12, 21, 20));
+    await store.saveServerTime(trackId: 'trk-andes', serverTime: 'c9', syncedAt: DateTime.utc(2026, 12, 21, 19));
+    expect(await store.serverTimeForTrack('trk-andes'), 'c9');
+    expect(await store.entriesForTrack('trk-andes'), [entry(1, 'drv-01', 78000)]);
+    expect(await store.lastSyncedAt('trk-andes'), DateTime.utc(2026, 12, 21, 19));
   });
 }

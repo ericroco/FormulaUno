@@ -17,8 +17,8 @@ final serverUrl = (ServerUrl.parse('http://192.168.1.50:8080') as ValidServerUrl
 
 final sampleLap = LapRecord(
   id: '0f8b6c1e-6a4d-4c2b-9a51-3c1f2d7e9a10',
-  driverId: 'lucia-ferran',
-  trackId: 'valle-andino',
+  driverId: 'drv-01',
+  trackId: 'trk-andes',
   lapMs: 78532,
   recordedAt: DateTime.utc(2026, 12, 21, 18, 25, 1, 123),
   syncStatus: SyncStatus.pending,
@@ -32,9 +32,9 @@ void main() {
   test('sends the batch as JSON and parses item results', () async {
     final requests = <http.Request>[];
     final client = clientFor(recordingClient(requests, (request) async {
-      return jsonResponse(envelope({
-        'results': [itemResult(0, 'rejected', id: sampleLap.id, reasonCode: 'lap_ms_below_minimum')],
-      }));
+      return jsonResponse({
+        'results': [itemResult(sampleLap.id, 'rejected', reason: 'lap_too_fast')],
+      });
     }));
     final results = await client.pushLapBatch([sampleLap]);
     expect(requests.single.url.toString(), 'http://192.168.1.50:8080/sync/batch');
@@ -42,14 +42,14 @@ void main() {
     expect(sent['laps'], [
       {
         'id': sampleLap.id,
-        'driver_id': 'lucia-ferran',
-        'track_id': 'valle-andino',
+        'driver_id': 'drv-01',
+        'track_id': 'trk-andes',
         'lap_ms': 78532,
         'recorded_at': '2026-12-21T18:25:01.123Z',
       },
     ]);
     expect(results.single.status, LapItemStatus.rejected);
-    expect(results.single.reasonCode, 'lap_ms_below_minimum');
+    expect(results.single.reason, 'lap_too_fast');
   });
 
   test('throws UnexpectedServerResponse on malformed JSON', () async {
@@ -77,7 +77,7 @@ void main() {
 
   test('maps an error envelope into ServerRespondedWithError', () async {
     final client = clientFor(MockClient((request) async {
-      return jsonResponse(errorEnvelope('storage_unavailable', 'sin base'), status: 503);
+      return jsonResponse(errorBody('storage_unavailable', 'sin base'), status: 503);
     }));
     await expectLater(
       client.checkHealth(),
@@ -90,29 +90,27 @@ void main() {
   test('builds the leaderboard uri without updated_after the first time', () async {
     final requests = <http.Request>[];
     final client = clientFor(recordingClient(requests, (request) async {
-      return jsonResponse(leaderboardBody(trackId: 'valle-andino', changed: true, cursor: 'c1'));
+      return jsonResponse(leaderboardBody(trackId: 'trk-andes', changed: true, serverTime: 'c1'));
     }));
-    await client.fetchLeaderboard(trackId: 'valle-andino');
-    await client.fetchLeaderboard(trackId: 'valle-andino', updatedAfter: '2026-12-21T18:40:12.456123Z');
-    expect(requests[0].url.queryParameters, {'track_id': 'valle-andino'});
+    await client.fetchLeaderboard(trackId: 'trk-andes');
+    await client.fetchLeaderboard(trackId: 'trk-andes', updatedAfter: '2026-12-21T18:40:12.456123Z');
+    expect(requests[0].url.queryParameters, {'track_id': 'trk-andes'});
     expect(requests[1].url.queryParameters['updated_after'], '2026-12-21T18:40:12.456123Z');
     expect(requests[1].url.toString(), contains('updated_after=2026-12-21T18%3A40%3A12.456123Z'));
   });
 
-  test('parses leaderboard entries with accents', () async {
+  test('parses the leaderboard with its server time', () async {
     final client = clientFor(MockClient((request) async {
       return jsonResponse(leaderboardBody(
-        trackId: 'valle-andino',
+        trackId: 'trk-andes',
         changed: true,
-        cursor: 'c1',
-        entries: [
-          {...entryJson(1, 'lucia-ferran', 77210, 25), 'driver_name': 'Lucía Ferrán'},
-        ],
+        serverTime: '2026-01-01T12:00:00Z',
+        entries: [entryJson(1, 'drv-01', 77210, 25)],
       ));
     }));
-    final snapshot = await client.fetchLeaderboard(trackId: 'valle-andino');
-    expect(snapshot.entries.single.driverName, 'Lucía Ferrán');
+    final snapshot = await client.fetchLeaderboard(trackId: 'trk-andes');
+    expect(snapshot.entries.single.driverId, 'drv-01');
     expect(snapshot.entries.single.points, 25);
-    expect(snapshot.cursor, 'c1');
+    expect(snapshot.serverTime, '2026-01-01T12:00:00Z');
   });
 }

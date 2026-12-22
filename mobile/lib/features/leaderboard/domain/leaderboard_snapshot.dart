@@ -7,12 +7,12 @@ final class LeaderboardSnapshot {
   const LeaderboardSnapshot({
     required this.trackId,
     required this.changed,
-    required this.cursor,
+    required this.serverTime,
     required this.entries,
   });
 
   final String trackId;
   final bool changed;
-  final String? cursor;
+  final String serverTime;
   final List<LeaderboardEntry> entries;
 }

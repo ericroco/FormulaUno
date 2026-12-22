@@ -1,20 +1,19 @@
 import 'package:sqflite/sqflite.dart';
 
+import '../../../core/config/api_config.dart';
 import '../domain/server_url.dart';
 
 final class SettingsStore {
-  SettingsStore(this._database);
+  SettingsStore(this._database, {this._defaultServerUrl = apiUrl});
 
   final Database _database;
+  final String _defaultServerUrl;
 
   static const serverUrlKey = 'server_base_url';
   static const demoCorruptLapKey = 'demo_corrupt_lap_enabled';
 
   Future<ServerUrl?> readServerUrl() async {
-    final raw = await _readValue(_database, serverUrlKey);
-    if (raw == null) {
-      return null;
-    }
+    final raw = await _readValue(_database, serverUrlKey) ?? _defaultServerUrl;
     return switch (ServerUrl.parse(raw)) {
       ValidServerUrl(:final url) => url,
       InvalidServerUrl() => null,
@@ -23,10 +22,10 @@ final class SettingsStore {
 
   Future<void> saveServerUrl(ServerUrl url) {
     return _database.transaction((transaction) async {
-      final current = await _readValue(transaction, serverUrlKey);
+      final current = await _readValue(transaction, serverUrlKey) ?? _defaultServerUrl;
       if (current != url.value) {
         await transaction.delete('leaderboard_entries');
-        await transaction.delete('sync_cursors');
+        await transaction.delete('track_sync_state');
       }
       await _writeValue(transaction, serverUrlKey, url.value);
     });

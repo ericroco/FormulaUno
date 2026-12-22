@@ -1,7 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/formatting/lap_time_format.dart';
-import '../domain/lap_record.dart';
 import 'race_controller.dart';
 import 'race_ui_state.dart';
 import 'widgets/driver_track_selector.dart';
@@ -45,13 +43,17 @@ class RaceScreen extends StatelessWidget {
                   const SizedBox(height: 8),
                   Text(message, style: TextStyle(color: Theme.of(context).colorScheme.error)),
                 ],
+                if (state.savedMessage case final message?) ...[
+                  const SizedBox(height: 8),
+                  Text(message, key: const Key('saved-lap-message')),
+                ],
                 const SizedBox(height: 16),
-                _MainActionButton(state: state, onStart: controller.startLap, onRegister: () => _register(context)),
+                _MainActionButton(state: state, onStart: controller.startLap, onRegister: controller.registerLap),
                 if (state.demoCorruptLapEnabled) ...[
                   const SizedBox(height: 8),
                   OutlinedButton.icon(
                     key: const Key('corrupt-lap-button'),
-                    onPressed: state.phase == RacePhase.idle ? () => _registerCorrupt(context) : null,
+                    onPressed: state.phase == RacePhase.idle ? controller.registerCorruptDemoLap : null,
                     icon: const Icon(Icons.bug_report_outlined),
                     label: const Text('Registrar vuelta corrupta (35000 ms)'),
                   ),
@@ -66,26 +68,6 @@ class RaceScreen extends StatelessWidget {
       },
     );
   }
-
-  Future<void> _register(BuildContext context) async {
-    final lap = await controller.registerLap();
-    if (lap != null && context.mounted) {
-      _showSaved(context, lap);
-    }
-  }
-
-  Future<void> _registerCorrupt(BuildContext context) async {
-    final lap = await controller.registerCorruptDemoLap();
-    if (lap != null && context.mounted) {
-      _showSaved(context, lap);
-    }
-  }
-
-  void _showSaved(BuildContext context, LapRecord lap) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Vuelta ${formatLapTime(lap.lapMs)} guardada (pendiente de sincronizar)')),
-    );
-  }
 }
 
 class _MainActionButton extends StatelessWidget {
@@ -98,8 +80,8 @@ class _MainActionButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (label, icon, onPressed) = switch (state.phase) {
-      RacePhase.idle => ('Iniciar', Icons.flag_outlined, onStart),
-      RacePhase.running => ('Registrar vuelta', Icons.timer_outlined, null),
+      RacePhase.idle => ('Iniciar vuelta', Icons.flag_outlined, onStart),
+      RacePhase.running => ('Vuelta en curso…', Icons.timer_outlined, null),
       RacePhase.finished => ('Registrar vuelta', Icons.save_outlined, onRegister),
       RacePhase.saving => ('Guardando…', Icons.hourglass_top, null),
     };

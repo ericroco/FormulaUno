@@ -13,6 +13,11 @@ void main() {
     expect(validValue('http://192.168.1.50:8080'), 'http://192.168.1.50:8080');
   });
 
+  test('release builds only accept https', () {
+    expect(ServerUrl.parse('http://10.0.2.2:8080', allowCleartext: false), isA<InvalidServerUrl>());
+    expect(ServerUrl.parse('https://formula-uno.local', allowCleartext: false), isA<ValidServerUrl>());
+  });
+
   test('trims spaces and removes the trailing slash', () {
     expect(validValue('  http://192.168.1.50:8080/  '), 'http://192.168.1.50:8080');
   });
@@ -39,7 +44,7 @@ void main() {
 
   test('builds endpoints with encoded query parameters', () {
     final url = (ServerUrl.parse('http://10.0.0.2:8080') as ValidServerUrl).url;
-    final uri = url.endpoint('/leaderboard', {'track_id': 'valle-andino', 'updated_after': '2026-12-21T18:40:12.456123+00:00'});
+    final uri = url.endpoint('/leaderboard', {'track_id': 'trk-andes', 'updated_after': '2026-12-21T18:40:12.456123+00:00'});
     expect(uri.toString(), contains('updated_after=2026-12-21T18%3A40%3A12.456123%2B00%3A00'));
   });
 }

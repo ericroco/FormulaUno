@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../core/catalog/race_catalog.dart';
 import '../../../../core/formatting/lap_time_format.dart';
 import '../../domain/leaderboard_entry.dart';
 
@@ -13,7 +14,7 @@ class LeaderboardTable extends StatelessWidget {
     if (entries.isEmpty) {
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: 16),
-        child: Text('El servidor todavía no tiene vueltas en este circuito.'),
+        child: Text('Todavía no hay vueltas en este circuito.'),
       );
     }
     return Card(
@@ -42,8 +43,8 @@ class _EntryRow extends StatelessWidget {
         foregroundColor: isPodium ? theme.colorScheme.onPrimary : theme.colorScheme.onSurface,
         child: Text('${entry.position}'),
       ),
-      title: Text(entry.driverName),
-      subtitle: Text('${entry.teamName} · ${entry.lapCount} vueltas'),
+      title: Text(driverNameFor(entry.driverId)),
+      subtitle: entry.isProvisional ? const Text('Provisional: sin confirmar por el servidor') : null,
       trailing: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.end,

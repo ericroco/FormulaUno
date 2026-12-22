@@ -4,12 +4,12 @@ import 'package:flutter/foundation.dart';
 
 import '../../../core/catalog/catalog_models.dart';
 import '../../../core/catalog/race_catalog.dart';
+import '../../../core/formatting/lap_time_format.dart';
 import '../../settings/data/settings_store.dart';
 import '../data/lap_local_store.dart';
 import '../domain/lap_record.dart';
 import '../domain/lap_simulator.dart';
 import 'race_ui_state.dart';
-import 'widgets/race_scene_controller.dart';
 
 typedef PeriodicTimerFactory = Timer Function(Duration period, void Function(Timer timer) onTick);
 
@@ -27,7 +27,6 @@ final class RaceController extends ChangeNotifier {
     required this._lapStore,
     required this._settings,
     required this._simulator,
-    required this._scene,
     this._timerFactory = _periodicTimer,
   }) : _state = RaceUiState(
           phase: RacePhase.idle,
@@ -38,7 +37,6 @@ final class RaceController extends ChangeNotifier {
   final LapLocalStore _lapStore;
   final SettingsStore _settings;
   final LapSimulator _simulator;
-  final RaceSceneController _scene;
   final PeriodicTimerFactory _timerFactory;
   RaceUiState _state;
   Timer? _timer;
@@ -74,16 +72,15 @@ final class RaceController extends ChangeNotifier {
     if (!_state.canStart) {
       return;
     }
-    final plan = _simulator.planLap(driver: _state.driver, track: _state.track);
+    final plan = _simulator.planLap(driverId: _state.driver.id, trackId: _state.track.id);
     _ticks = 0;
     _emit(_state.copyWith(
       phase: RacePhase.running,
       plan: plan,
       elapsed: Duration.zero,
-      clearError: true,
+      clearMessages: true,
     ));
     _timer = _timerFactory(raceTickInterval, (_) => _onTick());
-    unawaited(_scene.startLapAnimation());
   }
 
   Future<LapRecord?> registerLap() async {
@@ -117,7 +114,7 @@ final class RaceController extends ChangeNotifier {
     required int lapMs,
     required RacePhase phaseOnFailure,
   }) async {
-    _emit(_state.copyWith(phase: RacePhase.saving, clearError: true));
+    _emit(_state.copyWith(phase: RacePhase.saving, clearMessages: true));
     final LapRecord lap;
     try {
       lap = await _lapStore.savePendingLap(driverId: driverId, trackId: trackId, lapMs: lapMs);
@@ -125,7 +122,10 @@ final class RaceController extends ChangeNotifier {
       _emit(_state.copyWith(phase: phaseOnFailure, errorMessage: _saveFailedMessage));
       return null;
     }
-    _emit(_state.copyWith(phase: RacePhase.idle, clearPlan: true, elapsed: Duration.zero));
+    _emit(_state.copyWith(
+      phase: RacePhase.idle,
+      savedMessage: 'Vuelta ${formatLapTime(lap.lapMs)} guardada (pendiente de sincronizar)',
+    ));
     try {
       await refresh();
     } on Exception {
@@ -147,8 +147,8 @@ final class RaceController extends ChangeNotifier {
     }
     _timer?.cancel();
     _timer = null;
-    _emit(_state.copyWith(phase: RacePhase.finished, elapsed: plan.replayDuration));
-    unawaited(_scene.stopLapAnimation());
+    _emit(_state.copyWith(phase: RacePhase.finished, elapsed: lapReplayDuration));
+    unawaited(registerLap());
   }
 
   void _emit(RaceUiState next) {

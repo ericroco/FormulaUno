@@ -9,86 +9,85 @@ import 'package:formula_uno/features/race/ui/race_controller.dart';
 import 'package:formula_uno/features/race/ui/race_ui_state.dart';
 import 'package:formula_uno/features/settings/data/settings_store.dart';
 
-import '../../support/fake_race_scene_controller.dart';
 import '../../support/manual_timer.dart';
 import '../../support/test_database.dart';
 
 final class RaceHarness {
-  RaceHarness._(this.controller, this.laps, this.settings, this.scene, this.timers);
+  RaceHarness._(this.controller, this.laps, this.settings, this.timers);
 
   final RaceController controller;
   final LapLocalStore laps;
   final SettingsStore settings;
-  final FakeRaceSceneController scene;
   final ManualTimerFactory timers;
 
   static Future<RaceHarness> create() async {
     final database = await openTestDatabase();
     final laps = LapLocalStore(database);
     final settings = SettingsStore(database);
-    final scene = FakeRaceSceneController();
     final timers = ManualTimerFactory();
     final controller = RaceController(
       lapStore: laps,
       settings: settings,
       simulator: LapSimulator(random: Random(7)),
-      scene: scene,
       timerFactory: timers.call,
     );
-    return RaceHarness._(controller, laps, settings, scene, timers);
+    return RaceHarness._(controller, laps, settings, timers);
   }
 
   int get ticksPerLap => lapReplayDuration.inMilliseconds ~/ raceTickInterval.inMilliseconds;
 }
 
-void main() {
-  test('register is disabled until the car crosses the finish line', () async {
-    final harness = await RaceHarness.create();
-    final controller = harness.controller;
-    controller.startLap();
-    expect(controller.state.phase, RacePhase.running);
-    expect(controller.state.canRegister, isFalse);
-    expect(await controller.registerLap(), isNull);
-    harness.timers.last.fire(harness.ticksPerLap - 1);
-    expect(controller.state.phase, RacePhase.running);
-    expect(controller.state.clockMs, lessThan(controller.state.plan!.targetLapMs));
-    harness.timers.last.fire();
-    expect(controller.state.phase, RacePhase.finished);
-    expect(controller.state.clockMs, controller.state.plan!.targetLapMs);
-    expect(harness.timers.last.isActive, isFalse);
-  });
+Future<void> waitUntilIdle(RaceController controller) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 5));
+  while (controller.state.phase != RacePhase.idle || controller.state.recentLaps.isEmpty) {
+    if (DateTime.now().isAfter(deadline)) {
+      fail('la vuelta no terminó de guardarse');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+}
 
-  test('finishing saves the lap as pending and drives the 3D animation', () async {
+void main() {
+  test('the lap is saved as pending on its own when it finishes', () async {
     final harness = await RaceHarness.create();
     final controller = harness.controller;
     controller.selectDriver(raceDrivers[2]);
-    controller.selectTrack(raceTracks[3]);
+    controller.selectTrack(raceTracks[1]);
     controller.startLap();
     final plan = controller.state.plan!;
-    harness.timers.last.fire(harness.ticksPerLap);
-    final lap = await controller.registerLap();
-    expect(lap, isNotNull);
-    expect(lap!.lapMs, plan.targetLapMs);
+    harness.timers.last.fire(harness.ticksPerLap - 1);
+    expect(controller.state.phase, RacePhase.running);
+    expect(await harness.laps.pendingCount(), 0);
+    harness.timers.last.fire();
+    expect(controller.state.phase, RacePhase.saving);
+    expect(harness.timers.last.isActive, isFalse);
+    expect(await controller.registerLap(), isNull);
+    await waitUntilIdle(controller);
+    final lap = (await harness.laps.pendingLaps()).single;
+    expect(lap.lapMs, plan.targetLapMs);
     expect(lap.driverId, raceDrivers[2].id);
-    expect(lap.trackId, raceTracks[3].id);
+    expect(lap.trackId, raceTracks[1].id);
     expect(lap.syncStatus, SyncStatus.pending);
-    expect(harness.scene.startCalls, 1);
-    expect(harness.scene.stopCalls, 1);
-    expect(controller.state.phase, RacePhase.idle);
     expect(controller.state.pendingCount, 1);
+    expect(controller.state.savedMessage, contains('guardada'));
   });
 
-  test('a double tap on register saves a single lap', () async {
-    final harness = await RaceHarness.create();
-    final controller = harness.controller;
+  test('a lap that could not be saved stays ready to register again', () async {
+    final lapsDatabase = await openTestDatabase();
+    final timers = ManualTimerFactory();
+    final controller = RaceController(
+      lapStore: LapLocalStore(lapsDatabase),
+      settings: SettingsStore(await openTestDatabase()),
+      simulator: LapSimulator(random: Random(7)),
+      timerFactory: timers.call,
+    );
     controller.startLap();
-    harness.timers.last.fire(harness.ticksPerLap);
-    final first = controller.registerLap();
-    final second = controller.registerLap();
-    expect(controller.state.phase, RacePhase.saving);
-    expect(await second, isNull);
-    expect(await first, isNotNull);
-    expect(await harness.laps.pendingCount(), 1);
+    await lapsDatabase.close();
+    timers.last.fire(lapReplayDuration.inMilliseconds ~/ raceTickInterval.inMilliseconds);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(controller.state.phase, RacePhase.finished);
+    expect(controller.state.canRegister, isTrue);
+    expect(controller.state.errorMessage, contains('No se pudo guardar'));
   });
 
   test('driver and track are frozen while the lap is running', () async {
@@ -121,14 +120,12 @@ void main() {
       lapStore: laps,
       settings: SettingsStore(settingsDatabase),
       simulator: LapSimulator(random: Random(7)),
-      scene: FakeRaceSceneController(),
       timerFactory: timers.call,
     );
     controller.startLap();
-    timers.last.fire(lapReplayDuration.inMilliseconds ~/ raceTickInterval.inMilliseconds);
     await settingsDatabase.close();
-
-    expect(await controller.registerLap(), isNotNull);
+    timers.last.fire(lapReplayDuration.inMilliseconds ~/ raceTickInterval.inMilliseconds);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
 
     expect(controller.state.phase, RacePhase.idle);
     expect(controller.state.errorMessage, contains('se guardó'));

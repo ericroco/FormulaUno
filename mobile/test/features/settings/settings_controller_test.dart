@@ -21,14 +21,14 @@ void main() {
     final release = Completer<void>();
     final httpClient = recordingClient(<http.Request>[], (request) async {
       await release.future;
-      return jsonResponse(leaderboardBody(trackId: 'valle-andino', changed: true, cursor: 'c1'));
+      return jsonResponse(leaderboardBody(trackId: 'trk-andes', changed: true, serverTime: 'c1'));
     });
     final syncService = SyncService(
       laps: LapLocalStore(database),
       leaderboards: LeaderboardLocalStore(database),
       settings: settings,
       httpClient: httpClient,
-      trackIds: const ['valle-andino'],
+      trackIds: const ['trk-andes'],
     );
     final controller = SettingsController(settings: settings, syncService: syncService, httpClient: httpClient);
 
@@ -47,7 +47,7 @@ void main() {
   test('shows the validation message for an invalid url', () async {
     final database = await openTestDatabase();
     final settings = SettingsStore(database);
-    final httpClient = recordingClient(<http.Request>[], (request) async => jsonResponse(envelope({})));
+    final httpClient = recordingClient(<http.Request>[], (request) async => jsonResponse(<String, Object?>{}));
     final controller = SettingsController(
       settings: settings,
       syncService: SyncService(
@@ -67,7 +67,7 @@ void main() {
     final database = await openTestDatabase();
     final settings = SettingsStore(database);
     final requests = <http.Request>[];
-    final httpClient = recordingClient(requests, (request) async => jsonResponse(envelope({'status': 'ok'})));
+    final httpClient = recordingClient(requests, (request) async => jsonResponse({'status': 'ok'}));
     final controller = SettingsController(
       settings: settings,
       syncService: SyncService(

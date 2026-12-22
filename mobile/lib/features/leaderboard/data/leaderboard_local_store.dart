@@ -7,7 +7,7 @@ final class LeaderboardLocalStore {
   LeaderboardLocalStore(this._database);
 
   static const _entriesTable = 'leaderboard_entries';
-  static const _cursorsTable = 'sync_cursors';
+  static const _syncStateTable = 'track_sync_state';
 
   final Database _database;
 
@@ -21,13 +21,13 @@ final class LeaderboardLocalStore {
     return rows.map(_entryFromRow).toList(growable: false);
   }
 
-  Future<String?> cursorForTrack(String trackId) async {
-    final row = await _cursorRow(trackId);
-    return row?['cursor'] as String?;
+  Future<String?> serverTimeForTrack(String trackId) async {
+    final row = await _syncStateRow(trackId);
+    return row?['server_time'] as String?;
   }
 
   Future<DateTime?> lastSyncedAt(String trackId) async {
-    final row = await _cursorRow(trackId);
+    final row = await _syncStateRow(trackId);
     final millis = row?['last_synced_at_ms'] as int?;
     return millis == null ? null : DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true);
   }
@@ -43,21 +43,21 @@ final class LeaderboardLocalStore {
         batch.insert(_entriesTable, _entryToRow(snapshot.trackId, entry));
       }
       await batch.commit(noResult: true);
-      await _writeCursor(transaction, snapshot.trackId, snapshot.cursor, syncedAt);
+      await _writeServerTime(transaction, snapshot.trackId, snapshot.serverTime, syncedAt);
     });
   }
 
-  Future<void> advanceCursor({
+  Future<void> saveServerTime({
     required String trackId,
-    required String cursor,
+    required String serverTime,
     required DateTime syncedAt,
   }) {
-    return _writeCursor(_database, trackId, cursor, syncedAt);
+    return _writeServerTime(_database, trackId, serverTime, syncedAt);
   }
 
-  Future<Map<String, Object?>?> _cursorRow(String trackId) async {
+  Future<Map<String, Object?>?> _syncStateRow(String trackId) async {
     final rows = await _database.query(
-      _cursorsTable,
+      _syncStateTable,
       where: 'track_id = ?',
       whereArgs: [trackId],
       limit: 1,
@@ -65,17 +65,17 @@ final class LeaderboardLocalStore {
     return rows.isEmpty ? null : rows.first;
   }
 
-  static Future<void> _writeCursor(
+  static Future<void> _writeServerTime(
     DatabaseExecutor executor,
     String trackId,
-    String? cursor,
+    String serverTime,
     DateTime syncedAt,
   ) async {
     await executor.insert(
-      _cursorsTable,
+      _syncStateTable,
       {
         'track_id': trackId,
-        'cursor': cursor,
+        'server_time': serverTime,
         'last_synced_at_ms': syncedAt.millisecondsSinceEpoch,
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
@@ -87,11 +87,7 @@ final class LeaderboardLocalStore {
       'track_id': trackId,
       'position': entry.position,
       'driver_id': entry.driverId,
-      'driver_name': entry.driverName,
-      'team_name': entry.teamName,
       'best_lap_ms': entry.bestLapMs,
-      'best_lap_id': entry.bestLapId,
-      'lap_count': entry.lapCount,
       'points': entry.points,
     };
   }
@@ -100,11 +96,7 @@ final class LeaderboardLocalStore {
     return LeaderboardEntry(
       position: row['position']! as int,
       driverId: row['driver_id']! as String,
-      driverName: row['driver_name']! as String,
-      teamName: row['team_name']! as String,
       bestLapMs: row['best_lap_ms']! as int,
-      bestLapId: row['best_lap_id']! as String,
-      lapCount: row['lap_count']! as int,
       points: row['points']! as int,
     );
   }

@@ -25,7 +25,7 @@ final class ServerUrl {
   static const _allowedSchemes = {'http', 'https'};
   static const _maxPort = 65535;
 
-  static ServerUrlParseResult parse(String raw) {
+  static ServerUrlParseResult parse(String raw, {bool allowCleartext = !kReleaseMode}) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) {
       return const InvalidServerUrl('Escribe la dirección del servidor, por ejemplo http://192.168.1.50:8080');
@@ -33,6 +33,9 @@ final class ServerUrl {
     final uri = Uri.tryParse(trimmed);
     if (uri == null || !_allowedSchemes.contains(uri.scheme)) {
       return const InvalidServerUrl('La dirección debe empezar con http:// o https://');
+    }
+    if (uri.scheme == 'http' && !allowCleartext) {
+      return const InvalidServerUrl('Esta versión solo acepta https://. Para usar http:// instala la versión de desarrollo');
     }
     if (uri.host.isEmpty) {
       return const InvalidServerUrl('Falta la IP o el nombre del servidor');

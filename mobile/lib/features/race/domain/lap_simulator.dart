@@ -2,9 +2,9 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
-import '../../../core/catalog/catalog_models.dart';
-
-const lapReplayDuration = Duration(seconds: 5);
+const lapReplayDuration = Duration(seconds: 8);
+const minimumSimulatedLapMs = 60000;
+const maximumSimulatedLapMs = 95000;
 
 @immutable
 final class LapPlan {
@@ -12,41 +12,33 @@ final class LapPlan {
     required this.driverId,
     required this.trackId,
     required this.targetLapMs,
-    this.replayDuration = lapReplayDuration,
   });
 
   final String driverId;
   final String trackId;
   final int targetLapMs;
-  final Duration replayDuration;
 
   double progressAt(Duration elapsed) {
-    final ratio = elapsed.inMicroseconds / replayDuration.inMicroseconds;
+    final ratio = elapsed.inMicroseconds / lapReplayDuration.inMicroseconds;
     return ratio.clamp(0.0, 1.0).toDouble();
   }
 
   int simulatedMsAt(Duration elapsed) => (targetLapMs * progressAt(elapsed)).round();
 
-  bool isFinishedAt(Duration elapsed) => elapsed >= replayDuration;
+  bool isFinishedAt(Duration elapsed) => elapsed >= lapReplayDuration;
 }
 
 final class LapSimulator {
-  LapSimulator({Random? random, this.replayDuration = lapReplayDuration})
-      : _random = random ?? Random();
-
-  static const minimumVariation = 0.98;
-  static const maximumVariation = 1.04;
+  LapSimulator({Random? random}) : _random = random ?? Random();
 
   final Random _random;
-  final Duration replayDuration;
 
-  LapPlan planLap({required Driver driver, required Track track}) {
-    final variation = minimumVariation + _random.nextDouble() * (maximumVariation - minimumVariation);
+  LapPlan planLap({required String driverId, required String trackId}) {
+    const possibleTimes = maximumSimulatedLapMs - minimumSimulatedLapMs + 1;
     return LapPlan(
-      driverId: driver.id,
-      trackId: track.id,
-      targetLapMs: (track.referenceLapMs * driver.paceFactor * variation).round(),
-      replayDuration: replayDuration,
+      driverId: driverId,
+      trackId: trackId,
+      targetLapMs: minimumSimulatedLapMs + _random.nextInt(possibleTimes),
     );
   }
 }

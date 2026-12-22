@@ -9,7 +9,7 @@ ServerUrl url(String raw) => (ServerUrl.parse(raw) as ValidServerUrl).url;
 void main() {
   test('reads back the saved server url', () async {
     final store = SettingsStore(await openTestDatabase());
-    expect(await store.readServerUrl(), isNull);
+    expect(await store.readServerUrl(), url('http://10.0.2.2:8080'));
     await store.saveServerUrl(url('http://192.168.1.50:8080'));
     expect(await store.readServerUrl(), url('http://192.168.1.50:8080'));
   });
@@ -18,22 +18,18 @@ void main() {
     final database = await openTestDatabase();
     final store = SettingsStore(database);
     await store.saveServerUrl(url('http://192.168.1.50:8080'));
-    await database.insert('sync_cursors', {'track_id': 'valle-andino', 'cursor': 'c', 'last_synced_at_ms': 1});
+    await database.insert('track_sync_state', {'track_id': 'trk-andes', 'server_time': 'c', 'last_synced_at_ms': 1});
     await database.insert('leaderboard_entries', {
-      'track_id': 'valle-andino',
+      'track_id': 'trk-andes',
       'position': 1,
-      'driver_id': 'lucia-ferran',
-      'driver_name': 'Lucía',
-      'team_name': 'Cóndor',
+      'driver_id': 'drv-01',
       'best_lap_ms': 78000,
-      'best_lap_id': 'id',
-      'lap_count': 1,
       'points': 25,
     });
     await store.saveServerUrl(url('http://192.168.1.50:8080'));
-    expect(await database.query('sync_cursors'), hasLength(1));
+    expect(await database.query('track_sync_state'), hasLength(1));
     await store.saveServerUrl(url('http://192.168.1.77:8080'));
-    expect(await database.query('sync_cursors'), isEmpty);
+    expect(await database.query('track_sync_state'), isEmpty);
     expect(await database.query('leaderboard_entries'), isEmpty);
   });
 

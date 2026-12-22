@@ -6,7 +6,9 @@ String formatLapTime(int lapMs) {
   return '$minutes:${seconds.toString().padLeft(2, '0')}.${millis.toString().padLeft(3, '0')}';
 }
 
-String formatLocalClock(DateTime instant) {
+String formatLocalDateTime(DateTime instant) {
   final local = instant.toLocal();
-  return '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
+  String twoDigits(int value) => value.toString().padLeft(2, '0');
+  final date = '${twoDigits(local.day)}/${twoDigits(local.month)}/${local.year}';
+  return '$date ${twoDigits(local.hour)}:${twoDigits(local.minute)}';
 }

@@ -10,6 +10,7 @@ final class LeaderboardUiState {
     this.entries = const [],
     this.unsyncedLaps = const [],
     this.lastSyncedAt,
+    this.pendingCount = 0,
     this.isLoading = false,
   });
 
@@ -17,6 +18,7 @@ final class LeaderboardUiState {
   final List<LeaderboardEntry> entries;
   final List<LapRecord> unsyncedLaps;
   final DateTime? lastSyncedAt;
+  final int pendingCount;
   final bool isLoading;
 
   LeaderboardUiState copyWith({
@@ -25,6 +27,7 @@ final class LeaderboardUiState {
     List<LapRecord>? unsyncedLaps,
     DateTime? lastSyncedAt,
     bool clearLastSyncedAt = false,
+    int? pendingCount,
     bool? isLoading,
   }) {
     return LeaderboardUiState(
@@ -32,6 +35,7 @@ final class LeaderboardUiState {
       entries: entries ?? this.entries,
       unsyncedLaps: unsyncedLaps ?? this.unsyncedLaps,
       lastSyncedAt: clearLastSyncedAt ? null : lastSyncedAt ?? this.lastSyncedAt,
+      pendingCount: pendingCount ?? this.pendingCount,
       isLoading: isLoading ?? this.isLoading,
     );
   }

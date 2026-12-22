@@ -18,6 +18,7 @@ final class RaceUiState {
     this.pendingCount = 0,
     this.demoCorruptLapEnabled = false,
     this.errorMessage,
+    this.savedMessage,
   });
 
   final RacePhase phase;
@@ -29,6 +30,7 @@ final class RaceUiState {
   final int pendingCount;
   final bool demoCorruptLapEnabled;
   final String? errorMessage;
+  final String? savedMessage;
 
   bool get selectorsEnabled => phase == RacePhase.idle;
 
@@ -45,24 +47,25 @@ final class RaceUiState {
     Driver? driver,
     Track? track,
     LapPlan? plan,
-    bool clearPlan = false,
     Duration? elapsed,
     List<LapRecord>? recentLaps,
     int? pendingCount,
     bool? demoCorruptLapEnabled,
     String? errorMessage,
-    bool clearError = false,
+    String? savedMessage,
+    bool clearMessages = false,
   }) {
     return RaceUiState(
       phase: phase ?? this.phase,
       driver: driver ?? this.driver,
       track: track ?? this.track,
-      plan: clearPlan ? null : plan ?? this.plan,
+      plan: plan ?? this.plan,
       elapsed: elapsed ?? this.elapsed,
       recentLaps: recentLaps ?? this.recentLaps,
       pendingCount: pendingCount ?? this.pendingCount,
       demoCorruptLapEnabled: demoCorruptLapEnabled ?? this.demoCorruptLapEnabled,
-      errorMessage: clearError ? null : errorMessage ?? this.errorMessage,
+      errorMessage: clearMessages ? null : errorMessage ?? this.errorMessage,
+      savedMessage: clearMessages ? null : savedMessage ?? this.savedMessage,
     );
   }
 }

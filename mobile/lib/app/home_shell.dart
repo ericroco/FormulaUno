@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../features/leaderboard/ui/leaderboard_screen.dart';
 import '../features/race/ui/race_screen.dart';
-import '../features/race/ui/widgets/race_scene_view.dart';
+import '../features/race/ui/widgets/car_model_view.dart';
 import '../features/settings/ui/settings_screen.dart';
 import 'app_dependencies.dart';
 
@@ -66,7 +66,7 @@ class _HomeShellState extends State<HomeShell> {
         children: [
           RaceScreen(
             controller: dependencies.raceController,
-            scene: RaceSceneView(sceneController: dependencies.sceneController),
+            scene: const CarModelView(),
           ),
           LeaderboardScreen(
             controller: dependencies.leaderboardController,

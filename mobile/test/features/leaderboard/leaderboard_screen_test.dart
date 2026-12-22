@@ -13,18 +13,14 @@ import 'package:material_ui/material_ui.dart';
 import '../../support/http_fakes.dart';
 import '../../support/test_database.dart';
 
-const _trackId = 'valle-andino';
+const _trackId = 'trk-andes';
 
-LeaderboardEntry _entry({required int position, required String name, required int points}) {
+LeaderboardEntry _entry(int position) {
   return LeaderboardEntry(
     position: position,
-    driverId: 'driver-$position',
-    driverName: name,
-    teamName: 'Escudería Cóndor',
+    driverId: 'drv-${position.toString().padLeft(2, '0')}',
     bestLapMs: 77210 + position,
-    bestLapId: 'lap-$position',
-    lapCount: 4,
-    points: points,
+    points: 0,
   );
 }
 
@@ -54,8 +50,8 @@ void main() {
       syncService: SyncService(
         laps: laps,
         leaderboards: leaderboards,
-        settings: SettingsStore(database),
-        httpClient: recordingClient(requests, (request) async => jsonResponse(envelope({}))),
+        settings: SettingsStore(database, defaultServerUrl: 'sin-esquema'),
+        httpClient: recordingClient(requests, (request) async => jsonResponse(<String, Object?>{})),
         trackIds: const [_trackId],
       ),
       initialTrackId: _trackId,
@@ -64,21 +60,20 @@ void main() {
 
   tearDown(() => controller.dispose());
 
-  testWidgets('shows the stored leaderboard with points and the pending laps apart', (tester) async {
+  testWidgets('shows the stored leaderboard with points and the pending laps as provisional', (tester) async {
     await leaderboards.replaceTrackSnapshot(
       snapshot: LeaderboardSnapshot(
         trackId: _trackId,
         changed: true,
-        cursor: 'c1',
-        entries: [
-          _entry(position: 1, name: 'Lucía Ferrán', points: 25),
-          _entry(position: 11, name: 'Piloto Once', points: 0),
-        ],
+        serverTime: 'c1',
+        entries: [for (var position = 1; position <= 10; position++) _entry(position)],
       ),
       syncedAt: DateTime.utc(2026, 12, 21, 18, 40),
     );
-    await laps.savePendingLap(driverId: 'kenji-morioka', trackId: _trackId, lapMs: 79000);
+    await laps.savePendingLap(driverId: 'drv-12', trackId: _trackId, lapMs: 79000);
 
+    await tester.binding.setSurfaceSize(const Size(800, 2000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     await pumpScreen(tester);
 
     expect(find.text('Lucía Ferrán'), findsOneWidget);
@@ -86,26 +81,27 @@ void main() {
     expect(find.text('25 pts'), findsOneWidget);
     expect(find.text('sin puntos'), findsOneWidget);
     expect(find.textContaining('Última sincronización'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('PENDIENTE'), 100, scrollable: find.byType(Scrollable).first);
+    expect(find.textContaining('Provisional'), findsOneWidget);
+    expect(find.text('Vueltas pendientes de sincronizar: 1'), findsOneWidget);
     expect(find.text('Tus vueltas sin sincronizar'), findsOneWidget);
-    expect(find.textContaining('1:19.000'), findsOneWidget);
+    expect(find.textContaining('1:19.000'), findsNWidgets(2));
     expect(requests, isEmpty);
   });
 
   testWidgets('explains that there is no server data before the first sync', (tester) async {
     await pumpScreen(tester);
 
-    expect(find.text('Sin datos del servidor: pulsa Sincronizar'), findsOneWidget);
-    expect(find.text('El servidor todavía no tiene vueltas en este circuito.'), findsOneWidget);
+    expect(find.text('Sin sincronizar todavía'), findsOneWidget);
+    expect(find.text('Todavía no hay vueltas en este circuito.'), findsOneWidget);
     expect(find.text('Tus vueltas sin sincronizar'), findsNothing);
   });
 
-  testWidgets('offers to open settings when the server is not configured', (tester) async {
+  testWidgets('offers to open settings when the server url is invalid', (tester) async {
     await pumpScreen(tester);
 
     await tester.tap(find.byKey(const Key('sync-button')));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Configura la dirección del servidor'), findsOneWidget);
+    expect(find.textContaining('La dirección del servidor no es válida'), findsOneWidget);
 
     await tester.tap(find.text('Ajustes'));
     expect(settingsOpened, 1);

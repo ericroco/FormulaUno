@@ -12,7 +12,6 @@ final class LapRecord {
     required this.recordedAt,
     required this.syncStatus,
     this.rejectCode,
-    this.rejectMessage,
     this.syncedAt,
   });
 
@@ -23,13 +22,11 @@ final class LapRecord {
   final DateTime recordedAt;
   final SyncStatus syncStatus;
   final String? rejectCode;
-  final String? rejectMessage;
   final DateTime? syncedAt;
 
   LapRecord copyWith({
     SyncStatus? syncStatus,
     String? rejectCode,
-    String? rejectMessage,
     DateTime? syncedAt,
   }) {
     return LapRecord(
@@ -40,7 +37,6 @@ final class LapRecord {
       recordedAt: recordedAt,
       syncStatus: syncStatus ?? this.syncStatus,
       rejectCode: rejectCode ?? this.rejectCode,
-      rejectMessage: rejectMessage ?? this.rejectMessage,
       syncedAt: syncedAt ?? this.syncedAt,
     );
   }
@@ -55,7 +51,6 @@ final class LapRecord {
         other.recordedAt == recordedAt &&
         other.syncStatus == syncStatus &&
         other.rejectCode == rejectCode &&
-        other.rejectMessage == rejectMessage &&
         other.syncedAt == syncedAt;
   }
 
@@ -68,7 +63,6 @@ final class LapRecord {
         recordedAt,
         syncStatus,
         rejectCode,
-        rejectMessage,
         syncedAt,
       );
 }

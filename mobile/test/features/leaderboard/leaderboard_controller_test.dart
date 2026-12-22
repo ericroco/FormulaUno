@@ -13,7 +13,7 @@ import '../../support/http_fakes.dart';
 import '../../support/test_database.dart';
 
 void main() {
-  test('loads from SQLite without any HTTP call and lists pending laps apart', () async {
+  test('loads from SQLite without any HTTP call and merges pending laps as provisional', () async {
     final database = await openTestDatabase();
     final laps = LapLocalStore(database);
     final leaderboards = LeaderboardLocalStore(database);
@@ -22,42 +22,42 @@ void main() {
       laps: laps,
       leaderboards: leaderboards,
       settings: SettingsStore(database),
-      httpClient: recordingClient(requests, (request) async => jsonResponse(envelope({}))),
-      trackIds: const ['valle-andino'],
+      httpClient: recordingClient(requests, (request) async => jsonResponse(<String, Object?>{})),
+      trackIds: const ['trk-andes'],
     );
     await leaderboards.replaceTrackSnapshot(
       snapshot: const LeaderboardSnapshot(
-        trackId: 'valle-andino',
+        trackId: 'trk-andes',
         changed: true,
-        cursor: 'c1',
+        serverTime: 'c1',
         entries: [
           LeaderboardEntry(
             position: 1,
-            driverId: 'lucia-ferran',
-            driverName: 'Lucía Ferrán',
-            teamName: 'Escudería Cóndor',
+            driverId: 'drv-01',
             bestLapMs: 77210,
-            bestLapId: 'b01',
-            lapCount: 4,
             points: 25,
           ),
         ],
       ),
       syncedAt: DateTime.utc(2026, 12, 21, 18, 40),
     );
-    await laps.savePendingLap(driverId: 'kenji-morioka', trackId: 'valle-andino', lapMs: 79000);
-    await laps.savePendingLap(driverId: 'kenji-morioka', trackId: 'costa-azul', lapMs: 93000);
+    await laps.savePendingLap(driverId: 'drv-03', trackId: 'trk-andes', lapMs: 79000);
+    await laps.savePendingLap(driverId: 'drv-03', trackId: 'trk-costa', lapMs: 93000);
     final controller = LeaderboardController(
       leaderboards: leaderboards,
       laps: laps,
       syncService: syncService,
-      initialTrackId: 'valle-andino',
+      initialTrackId: 'trk-andes',
     );
 
-    await controller.loadTrack('valle-andino');
+    await controller.loadTrack('trk-andes');
 
     expect(requests, isEmpty);
-    expect(controller.state.entries.single.driverName, 'Lucía Ferrán');
+    expect(controller.state.entries, const [
+      LeaderboardEntry(position: 1, driverId: 'drv-01', bestLapMs: 77210, points: 25),
+      LeaderboardEntry(position: 2, driverId: 'drv-03', bestLapMs: 79000, points: 18, isProvisional: true),
+    ]);
+    expect(controller.state.pendingCount, 2);
     expect(controller.state.unsyncedLaps.single.lapMs, 79000);
     expect(controller.state.lastSyncedAt, DateTime.utc(2026, 12, 21, 18, 40));
   });

@@ -4,6 +4,7 @@ import '../../race/data/lap_local_store.dart';
 import '../../sync/domain/sync_report.dart';
 import '../../sync/domain/sync_service.dart';
 import '../data/leaderboard_local_store.dart';
+import '../domain/provisional_leaderboard.dart';
 import 'leaderboard_ui_state.dart';
 
 final class LeaderboardController extends ChangeNotifier {
@@ -26,17 +27,20 @@ final class LeaderboardController extends ChangeNotifier {
 
   Future<void> loadTrack(String trackId) async {
     _emit(_state.copyWith(trackId: trackId, isLoading: true));
-    final entries = await _leaderboards.entriesForTrack(trackId);
-    final unsynced = await _laps.unsyncedLapsForTrack(trackId);
+    final downloaded = await _leaderboards.entriesForTrack(trackId);
     final lastSyncedAt = await _leaderboards.lastSyncedAt(trackId);
+    final localLaps = await _laps.lapsMissingFromLeaderboard(trackId, downloadedAt: lastSyncedAt);
+    final unsynced = await _laps.unsyncedLapsForTrack(trackId);
+    final pendingCount = await _laps.pendingCount();
     if (_state.trackId != trackId) {
       return;
     }
     _emit(LeaderboardUiState(
       trackId: trackId,
-      entries: entries,
+      entries: combineWithLocalLaps(downloaded: downloaded, localLaps: localLaps),
       unsyncedLaps: unsynced,
       lastSyncedAt: lastSyncedAt,
+      pendingCount: pendingCount,
     ));
   }
 
@@ -70,7 +74,7 @@ String describeSyncReport(SyncReport report) {
         trackWarnings,
       ),
     SyncFailed(:final userMessage) => userMessage,
-    SyncNotConfigured() => 'Configura la dirección del servidor en Ajustes para sincronizar.',
+    SyncNotConfigured() => 'La dirección del servidor no es válida: corrígela en Ajustes para sincronizar.',
   };
 }
 

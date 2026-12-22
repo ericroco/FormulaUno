@@ -10,7 +10,7 @@ import '../../settings/domain/server_url.dart';
 import 'sync_api_dtos.dart';
 import 'sync_api_exception.dart';
 
-const defaultRequestTimeout = Duration(seconds: 10);
+const defaultRequestTimeout = Duration(seconds: 20);
 
 final class SyncApiClient {
   SyncApiClient({

@@ -12,7 +12,7 @@ import '../data/sync_api_dtos.dart';
 import '../data/sync_api_exception.dart';
 import 'sync_report.dart';
 
-const defaultSyncBatchSize = 50;
+const defaultSyncBatchSize = 500;
 const localStorageFailureMessage =
     'No se pudieron leer o guardar los datos en el celular. Intenta sincronizar de nuevo.';
 
@@ -99,7 +99,7 @@ final class SyncService {
 
   Future<_PushTotals> _pushBatch(SyncApiClient client, List<LapRecord> batch) async {
     final results = await client.pushLapBatch(batch);
-    await _laps.applyBatchResults(batch, results, _now().toUtc());
+    await _laps.applyBatchResults(results, _now().toUtc());
     return _PushTotals.fromResults(results);
   }
 
@@ -112,18 +112,19 @@ final class SyncService {
   }
 
   Future<_PullTotals> _pullTrack(SyncApiClient client, String trackId) async {
-    final cursor = await _leaderboards.cursorForTrack(trackId);
+    final serverTime = await _leaderboards.serverTimeForTrack(trackId);
     try {
-      final snapshot = await client.fetchLeaderboard(trackId: trackId, updatedAfter: cursor);
+      final snapshot = await client.fetchLeaderboard(trackId: trackId, updatedAfter: serverTime);
       final syncedAt = _now().toUtc();
       if (snapshot.changed) {
         await _leaderboards.replaceTrackSnapshot(snapshot: snapshot, syncedAt: syncedAt);
         return const _PullTotals(updated: 1);
       }
-      final newCursor = snapshot.cursor;
-      if (newCursor != null) {
-        await _leaderboards.advanceCursor(trackId: trackId, cursor: newCursor, syncedAt: syncedAt);
-      }
+      await _leaderboards.saveServerTime(
+        trackId: trackId,
+        serverTime: snapshot.serverTime,
+        syncedAt: syncedAt,
+      );
       return const _PullTotals();
     } on ServerRespondedWithError catch (error) {
       if (error.statusCode != 404) {

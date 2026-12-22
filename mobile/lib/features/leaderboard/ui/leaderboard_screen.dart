@@ -26,17 +26,14 @@ class LeaderboardScreen extends StatelessWidget {
             actions: [
               Padding(
                 padding: const EdgeInsets.only(right: 8),
-                child: isSyncing
-                    ? const Padding(
-                        padding: EdgeInsets.all(12),
-                        child: SizedBox.square(dimension: 24, child: CircularProgressIndicator(strokeWidth: 3)),
-                      )
-                    : TextButton.icon(
-                        key: const Key('sync-button'),
-                        onPressed: () => _synchronize(context),
-                        icon: const Icon(Icons.sync),
-                        label: const Text('Sincronizar'),
-                      ),
+                child: TextButton.icon(
+                  key: const Key('sync-button'),
+                  onPressed: isSyncing ? null : () => _synchronize(context),
+                  icon: isSyncing
+                      ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.sync),
+                  label: Text(isSyncing ? 'Sincronizando…' : 'Sincronizar'),
+                ),
               ),
             ],
           ),
@@ -64,9 +61,14 @@ class LeaderboardScreen extends StatelessWidget {
                 const SizedBox(height: 12),
                 Text(
                   state.lastSyncedAt == null
-                      ? 'Sin datos del servidor: pulsa Sincronizar'
-                      : 'Última sincronización: ${formatLocalClock(state.lastSyncedAt!)}',
+                      ? 'Sin sincronizar todavía'
+                      : 'Última sincronización: ${formatLocalDateTime(state.lastSyncedAt!)}',
                   key: const Key('last-sync-label'),
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+                Text(
+                  'Vueltas pendientes de sincronizar: ${state.pendingCount}',
+                  key: const Key('pending-count-label'),
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
                 const SizedBox(height: 12),

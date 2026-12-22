@@ -17,4 +17,8 @@ void main() {
   test('never shows negative times', () {
     expect(formatLapTime(-5), '0:00.000');
   });
+
+  test('formats the local date and time', () {
+    expect(formatLocalDateTime(DateTime(2026, 1, 5, 9, 7)), '05/01/2026 09:07');
+  });
 }

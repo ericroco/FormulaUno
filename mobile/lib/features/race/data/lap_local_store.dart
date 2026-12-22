@@ -61,34 +61,32 @@ final class LapLocalStore {
     );
   }
 
-  Future<void> applyBatchResults(
-    List<LapRecord> sentLaps,
-    List<LapItemResult> results,
-    DateTime syncedAt,
-  ) {
+  Future<List<LapRecord>> lapsMissingFromLeaderboard(String trackId, {DateTime? downloadedAt}) {
+    return _query(
+      where: 'track_id = ? AND (sync_status = ? OR (sync_status = ? AND synced_at_ms > ?))',
+      whereArgs: [
+        trackId,
+        SyncStatus.pending.name,
+        SyncStatus.synced.name,
+        downloadedAt?.millisecondsSinceEpoch ?? 0,
+      ],
+      orderBy: 'recorded_at_ms ASC, id ASC',
+    );
+  }
+
+  Future<void> applyBatchResults(List<LapItemResult> results, DateTime syncedAt) {
     return _database.transaction((transaction) async {
+      final batch = transaction.batch();
       for (final result in results) {
-        final lap = _lapForResult(sentLaps, result);
-        if (lap == null) {
-          continue;
-        }
-        await transaction.update(
+        batch.update(
           _table,
           _columnsForResult(result, syncedAt),
           where: 'id = ? AND sync_status = ?',
-          whereArgs: [lap.id, SyncStatus.pending.name],
+          whereArgs: [result.id, SyncStatus.pending.name],
         );
       }
+      await batch.commit(noResult: true);
     });
-  }
-
-  LapRecord? _lapForResult(List<LapRecord> sentLaps, LapItemResult result) {
-    if (result.index < 0 || result.index >= sentLaps.length) {
-      return null;
-    }
-    final lap = sentLaps[result.index];
-    final idMatches = result.id == null || result.id == lap.id;
-    return idMatches ? lap : null;
   }
 
   Map<String, Object?> _columnsForResult(LapItemResult result, DateTime syncedAt) {
@@ -97,12 +95,10 @@ final class LapLocalStore {
           'sync_status': SyncStatus.synced.name,
           'synced_at_ms': syncedAt.millisecondsSinceEpoch,
           'reject_code': null,
-          'reject_message': null,
         },
       LapItemStatus.rejected => {
           'sync_status': SyncStatus.rejected.name,
-          'reject_code': result.reasonCode,
-          'reject_message': result.reasonMessage,
+          'reject_code': result.reason,
         },
     };
   }
@@ -132,7 +128,6 @@ final class LapLocalStore {
       'recorded_at_ms': lap.recordedAt.millisecondsSinceEpoch,
       'sync_status': lap.syncStatus.name,
       'reject_code': lap.rejectCode,
-      'reject_message': lap.rejectMessage,
       'synced_at_ms': lap.syncedAt?.millisecondsSinceEpoch,
     };
   }
@@ -147,7 +142,6 @@ final class LapLocalStore {
       recordedAt: DateTime.fromMillisecondsSinceEpoch(row['recorded_at_ms']! as int, isUtc: true),
       syncStatus: SyncStatus.values.byName(row['sync_status']! as String),
       rejectCode: row['reject_code'] as String?,
-      rejectMessage: row['reject_message'] as String?,
       syncedAt: syncedAtMs == null ? null : DateTime.fromMillisecondsSinceEpoch(syncedAtMs, isUtc: true),
     );
   }
