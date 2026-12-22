@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -58,6 +59,11 @@ void main() {
 
   test('converts a ClientException into ServerUnreachable', () async {
     final client = clientFor(MockClient((request) async => throw http.ClientException('sin red')));
+    expect(client.checkHealth(), throwsA(isA<ServerUnreachable>()));
+  });
+
+  test('converts a TLS handshake failure into ServerUnreachable', () async {
+    final client = clientFor(MockClient((request) async => throw const HandshakeException('no es TLS')));
     expect(client.checkHealth(), throwsA(isA<ServerUnreachable>()));
   });
 

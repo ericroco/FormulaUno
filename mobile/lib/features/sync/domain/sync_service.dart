@@ -13,6 +13,8 @@ import '../data/sync_api_exception.dart';
 import 'sync_report.dart';
 
 const defaultSyncBatchSize = 50;
+const localStorageFailureMessage =
+    'No se pudieron leer o guardar los datos en el celular. Intenta sincronizar de nuevo.';
 
 final class SyncService {
   SyncService({
@@ -47,6 +49,9 @@ final class SyncService {
     _syncing.value = true;
     try {
       return await _run();
+    } on Exception catch (error) {
+      debugPrint('Falló la sincronización: $error');
+      return const SyncFailed(userMessage: localStorageFailureMessage);
     } finally {
       _syncing.value = false;
       _running = null;

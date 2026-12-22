@@ -230,4 +230,21 @@ void main() {
     expect(report.tracksUpdated, 1);
     expect(await harness.leaderboards.cursorForTrack(costa), 'c-costa');
   });
+
+  test('reports a local storage failure instead of throwing', () async {
+    final database = await openTestDatabase();
+    final service = SyncService(
+      laps: LapLocalStore(database),
+      leaderboards: LeaderboardLocalStore(database),
+      settings: SettingsStore(database),
+      httpClient: recordingClient(<http.Request>[], (request) async => jsonResponse(envelope({}))),
+      trackIds: const [valle],
+    );
+    await database.close();
+
+    final report = await service.synchronize();
+
+    expect(report, isA<SyncFailed>().having((failed) => failed.userMessage, 'message', localStorageFailureMessage));
+    expect(service.isSyncing, isFalse);
+  });
 }

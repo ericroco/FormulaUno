@@ -50,7 +50,7 @@ final class SyncApiClient {
       response = await request().timeout(_timeout);
     } on TimeoutException {
       throw ServerUnreachable(_serverUrl.value);
-    } on SocketException {
+    } on IOException {
       throw ServerUnreachable(_serverUrl.value);
     } on http.ClientException {
       throw ServerUnreachable(_serverUrl.value);
