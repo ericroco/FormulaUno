@@ -1,200 +1,197 @@
+from __future__ import annotations
+
 import json
-import math
 import struct
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import bpy
 from mathutils import Vector
 
-CAR_ROOT_NAME = "AutoF1"
-CAR_CENTER = (0.2, 0.0, 0.2)
-CAMERA_LOCATION = (3.4, -3.2, 1.7)
-CAMERA_LENS_MM = 55
-SUN_LOCATION = (2.0, -3.0, 5.0)
-SUN_ENERGY = 3.0
-RENDER_SAMPLES = 32
-IMAGE_WIDTH = 960
-IMAGE_HEIGHT = 540
+SCRIPT_DIRECTORY = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(SCRIPT_DIRECTORY))
 
-ASSETS_DIRECTORY = Path(__file__).resolve().parent.parent / "mobile" / "assets"
+from monoplaza import build_car
+
+ASSETS_DIRECTORY = SCRIPT_DIRECTORY.parent / "mobile" / "assets"
 CAR_FILE = ASSETS_DIRECTORY / "models" / "car.glb"
 IMAGE_FILE = ASSETS_DIRECTORY / "images" / "car_fallback.png"
+GLB_MAGIC = 0x46546C67
+MAXIMUM_CAR_BYTES = 4 * 1024 * 1024
+
+CAR_CENTER = (0.22, 0.0, 0.40)
+CAMERA_LOCATION = (6.4, -7.0, 3.2)
+CAMERA_LENS_MM = 55
+RENDER_SAMPLES = 96
+IMAGE_WIDTH = 960
+IMAGE_HEIGHT = 540
+AMBIENT_COLOR = (0.55, 0.57, 0.62)
+AREA_LIGHTS = (
+    ((2.5, -4.5, 5.0), 5.0, 620.0),
+    ((5.5, 2.5, 3.0), 3.0, 260.0),
+    ((-4.5, 2.0, 4.5), 4.0, 380.0),
+)
+
+
+@dataclass(frozen=True)
+class Finish:
+    color: tuple[float, float, float]
+    roughness: float
+    metallic: float = 0.0
+    coat: float = 0.0
+    emission: float = 0.0
+
 
 PALETTE = {
-    "carroceria": ((0.78, 0.05, 0.06, 1.0), 0.35, 0.25),
-    "detalle_blanco": ((0.92, 0.92, 0.92, 1.0), 0.4, 0.0),
-    "fibra_carbono": ((0.05, 0.05, 0.06, 1.0), 0.45, 0.3),
-    "neumatico": ((0.02, 0.02, 0.02, 1.0), 0.9, 0.0),
-    "casco": ((0.98, 0.78, 0.05, 1.0), 0.25, 0.1),
+    "carroceria": Finish((0.62, 0.012, 0.018), 0.32, 0.15, coat=1.0),
+    "detalle_blanco": Finish((0.86, 0.86, 0.86), 0.32, coat=1.0),
+    "fibra_carbono": Finish((0.030, 0.031, 0.035), 0.36, 0.2),
+    "neumatico": Finish((0.014, 0.014, 0.015), 0.82),
+    "banda_neumatico": Finish((0.90, 0.52, 0.01), 0.6),
+    "llanta": Finish((0.30, 0.31, 0.33), 0.3, 1.0),
+    "casco": Finish((0.92, 0.55, 0.01), 0.25, coat=1.0),
+    "visor": Finish((0.01, 0.012, 0.02), 0.06, 0.4),
+    "interior": Finish((0.006, 0.006, 0.007), 0.75),
+    "traje": Finish((0.03, 0.05, 0.16), 0.8),
+    "luz_trasera": Finish((0.80, 0.01, 0.01), 0.4, emission=2.0),
 }
 
 
-def build_materials():
-    materials = {}
-    for name, (color, roughness, metallic) in PALETTE.items():
-        material = bpy.data.materials.new(name)
-        material.diffuse_color = color
-        if material.node_tree is None:
-            material.use_nodes = True
-        shader = material.node_tree.nodes.get("Principled BSDF")
-        shader.inputs["Base Color"].default_value = color
-        shader.inputs["Roughness"].default_value = roughness
-        shader.inputs["Metallic"].default_value = metallic
-        materials[name] = material
-    return materials
+def build_material(name: str, finish: Finish) -> bpy.types.Material:
+    material = bpy.data.materials.new(name)
+    color = (*finish.color, 1.0)
+    material.diffuse_color = color
+    if material.node_tree is None:
+        material.use_nodes = True
+    inputs = material.node_tree.nodes.get("Principled BSDF").inputs
+    inputs["Base Color"].default_value = color
+    inputs["Roughness"].default_value = finish.roughness
+    inputs["Metallic"].default_value = finish.metallic
+    inputs["Coat Weight"].default_value = finish.coat
+    inputs["Coat Roughness"].default_value = 0.06
+    inputs["Emission Color"].default_value = color
+    inputs["Emission Strength"].default_value = finish.emission
+    return material
 
 
-def finish_object(name, material, parent=None):
-    created = bpy.context.active_object
-    created.name = name
-    created.data.materials.append(material)
-    if parent is not None:
-        created.parent = parent
-    return created
+def build_materials() -> dict[str, bpy.types.Material]:
+    return {name: build_material(name, finish) for name, finish in PALETTE.items()}
 
 
-def add_box(name, size, location, material, parent=None):
-    bpy.ops.mesh.primitive_cube_add(size=1.0, location=location)
-    bpy.context.active_object.scale = size
-    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
-    return finish_object(name, material, parent)
-
-
-def add_wheel(name, location, material, parent):
-    bpy.ops.mesh.primitive_cylinder_add(
-        vertices=20,
-        radius=0.17,
-        depth=0.15,
-        location=location,
-        rotation=(math.pi / 2, 0.0, 0.0),
-    )
-    bpy.ops.object.transform_apply(location=False, rotation=True, scale=False)
-    return finish_object(name, material, parent)
-
-
-def build_car(materials):
-    root = bpy.data.objects.new(CAR_ROOT_NAME, None)
-    bpy.context.collection.objects.link(root)
-    body = materials["carroceria"]
-    carbon = materials["fibra_carbono"]
-    white = materials["detalle_blanco"]
-    add_box("Chasis", (1.8, 0.44, 0.18), (0.0, 0.0, 0.18), body, root)
-    add_box("FranjaSuperior", (1.2, 0.1, 0.01), (0.1, 0.0, 0.275), white, root)
-    bpy.ops.mesh.primitive_cone_add(
-        vertices=4,
-        radius1=0.16,
-        radius2=0.03,
-        depth=0.7,
-        location=(1.22, 0.0, 0.15),
-        rotation=(0.0, math.pi / 2, math.pi / 4),
-    )
-    bpy.ops.object.transform_apply(location=False, rotation=True, scale=False)
-    finish_object("Morro", body, root)
-    add_box("AleronDelantero", (0.22, 0.9, 0.03), (1.48, 0.0, 0.06), carbon, root)
-    add_box("PlacaDelanteraIzq", (0.24, 0.02, 0.1), (1.48, 0.45, 0.09), body, root)
-    add_box("PlacaDelanteraDer", (0.24, 0.02, 0.1), (1.48, -0.45, 0.09), body, root)
-    add_box("AleronTrasero", (0.2, 0.7, 0.03), (-0.98, 0.0, 0.5), carbon, root)
-    add_box("SoporteTraseroIzq", (0.06, 0.02, 0.3), (-0.95, 0.12, 0.35), carbon, root)
-    add_box("SoporteTraseroDer", (0.06, 0.02, 0.3), (-0.95, -0.12, 0.35), carbon, root)
-    add_box("PontonIzq", (0.8, 0.2, 0.16), (-0.05, 0.3, 0.17), body, root)
-    add_box("PontonDer", (0.8, 0.2, 0.16), (-0.05, -0.3, 0.17), body, root)
-    add_box("TomaDeAire", (0.5, 0.16, 0.18), (-0.3, 0.0, 0.34), body, root)
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=8, radius=0.1, location=(0.15, 0.0, 0.33))
-    finish_object("Casco", materials["casco"], root)
-    tire = materials["neumatico"]
-    add_wheel("RuedaDelanteraIzq", (0.78, 0.36, 0.17), tire, root)
-    add_wheel("RuedaDelanteraDer", (0.78, -0.36, 0.17), tire, root)
-    add_wheel("RuedaTraseraIzq", (-0.72, 0.38, 0.17), tire, root)
-    add_wheel("RuedaTraseraDer", (-0.72, -0.38, 0.17), tire, root)
-    return root
-
-
-def select_only(objects):
+def export_glb(car_root: bpy.types.Object, target: Path) -> None:
     bpy.ops.object.select_all(action="DESELECT")
-    for selected in objects:
+    for selected in (car_root, *car_root.children_recursive):
         selected.select_set(True)
-    bpy.context.view_layer.objects.active = objects[0]
-
-
-def car_hierarchy(car_root):
-    return [car_root, *car_root.children_recursive]
-
-
-def export_glb(target):
+    bpy.context.view_layer.objects.active = car_root
     bpy.ops.export_scene.gltf(
         filepath=str(target),
         export_format="GLB",
         use_selection=True,
         export_animations=False,
-        export_apply=True,
+        export_texcoords=False,
         export_yup=True,
         export_cameras=False,
         export_lights=False,
     )
 
 
-def read_glb_json(target):
+def read_glb_json(target: Path) -> dict:
     data = target.read_bytes()
     magic, _version, _length = struct.unpack_from("<III", data, 0)
-    if magic != 0x46546C67:
+    if magic != GLB_MAGIC:
         raise RuntimeError(f"{target.name} no es un GLB válido")
     chunk_length, _chunk_type = struct.unpack_from("<II", data, 12)
     return json.loads(data[20 : 20 + chunk_length].decode("utf-8"))
 
 
-def aim_at(rig, target):
+def aim_at(rig: bpy.types.Object, target: tuple[float, float, float]) -> None:
     rig.rotation_euler = (Vector(target) - rig.location).to_track_quat("-Z", "Y").to_euler()
 
 
-def render_fallback_image():
+def add_studio_lights() -> None:
+    scene = bpy.context.scene
+    for index, (location, size, energy) in enumerate(AREA_LIGHTS):
+        light = bpy.data.objects.new(f"Luz{index}", bpy.data.lights.new(f"Luz{index}", "AREA"))
+        light.location = location
+        light.data.size = size
+        light.data.energy = energy
+        aim_at(light, CAR_CENTER)
+        scene.collection.objects.link(light)
+    world = bpy.data.worlds.new("Ambiente")
+    world.color = AMBIENT_COLOR
+    scene.world = world
+
+
+def add_shadow_catcher() -> None:
+    bpy.ops.mesh.primitive_plane_add(size=30)
+    bpy.context.active_object.is_shadow_catcher = True
+
+
+def add_camera(location: tuple[float, float, float], lens: float) -> None:
     scene = bpy.context.scene
     camera = bpy.data.objects.new("Camara", bpy.data.cameras.new("Camara"))
-    camera.location = CAMERA_LOCATION
-    camera.data.lens = CAMERA_LENS_MM
+    camera.location = location
+    camera.data.lens = lens
     aim_at(camera, CAR_CENTER)
     scene.collection.objects.link(camera)
     scene.camera = camera
-    sun = bpy.data.objects.new("Sol", bpy.data.lights.new("Sol", "SUN"))
-    sun.location = SUN_LOCATION
-    sun.data.energy = SUN_ENERGY
-    aim_at(sun, CAR_CENTER)
-    scene.collection.objects.link(sun)
-    world = bpy.data.worlds.new("Ambiente")
-    world.color = (0.6, 0.6, 0.65)
-    scene.world = world
+
+
+def render_image(target: Path, samples: int) -> None:
+    scene = bpy.context.scene
     scene.render.engine = "CYCLES"
-    scene.cycles.samples = RENDER_SAMPLES
+    scene.cycles.samples = samples
+    scene.cycles.use_denoising = True
+    scene.view_settings.view_transform = "Khronos PBR Neutral"
     scene.render.resolution_x = IMAGE_WIDTH
     scene.render.resolution_y = IMAGE_HEIGHT
     scene.render.film_transparent = True
     scene.render.image_settings.file_format = "PNG"
     scene.render.image_settings.color_mode = "RGBA"
-    scene.render.filepath = str(IMAGE_FILE)
+    scene.render.filepath = str(target)
     bpy.ops.render.render(write_still=True)
 
 
-def verify_exports():
+def count_triangles(car_json: dict) -> int:
+    accessors = car_json["accessors"]
+    meshes = car_json["meshes"]
+    return sum(
+        accessors[primitive["indices"]]["count"] // 3
+        for node in car_json["nodes"]
+        if "mesh" in node
+        for primitive in meshes[node["mesh"]]["primitives"]
+    )
+
+
+def verify_exports() -> dict[str, str]:
     car_json = read_glb_json(CAR_FILE)
     if not car_json.get("meshes"):
         raise RuntimeError("car.glb no trae mallas")
+    if car_json.get("extensionsRequired"):
+        raise RuntimeError("car.glb exige extensiones que el visor no puede cargar sin red")
+    if CAR_FILE.stat().st_size > MAXIMUM_CAR_BYTES:
+        raise RuntimeError("car.glb pesa demasiado para el celular")
     if not IMAGE_FILE.is_file():
         raise RuntimeError("no se generó la imagen fija")
     return {
-        CAR_FILE.name: f"{CAR_FILE.stat().st_size // 1024} KiB, {len(car_json['meshes'])} mallas",
+        CAR_FILE.name: f"{CAR_FILE.stat().st_size // 1024} KiB, {count_triangles(car_json)} triángulos",
         IMAGE_FILE.name: f"{IMAGE_FILE.stat().st_size // 1024} KiB",
     }
 
 
-def main():
+def main() -> None:
     CAR_FILE.parent.mkdir(parents=True, exist_ok=True)
     IMAGE_FILE.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    car_root = build_car(build_materials())
-    select_only(car_hierarchy(car_root))
-    export_glb(CAR_FILE)
-    render_fallback_image()
+    export_glb(build_car(build_materials()), CAR_FILE)
+    add_studio_lights()
+    add_shadow_catcher()
+    add_camera(CAMERA_LOCATION, CAMERA_LENS_MM)
+    render_image(IMAGE_FILE, RENDER_SAMPLES)
     sys.stdout.write(f"Generado: {json.dumps(verify_exports(), ensure_ascii=False)}\n")
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -122,7 +122,9 @@ En `race_controller.dart`, la fase pasa a `saving` antes de escribir en la base,
 
 | Archivo | Responsabilidad |
 |---|---|
-| `blender/generar_modelos.py` | Construye el monoplaza, exporta `car.glb` y renderiza la imagen fija |
+| `blender/generar_modelos.py` | Define los materiales, exporta `car.glb`, renderiza la imagen fija y verifica el resultado |
+| `blender/monoplaza.py` | Construye las piezas del auto: carrocería, halo, alerones, suspensión y ruedas |
+| `blender/geometria.py` | Formas curvas reutilizables con las que se arma cada pieza |
 | `blender/generar_modelos.ps1` | Busca Blender y ejecuta el script |
 | `scripts/smoke_test_backend.ps1` | Prueba de extremo a extremo contra el backend levantado |
 | `scripts/verificar_todo.ps1` | Ejecuta todas las comprobaciones que no necesitan la base |
