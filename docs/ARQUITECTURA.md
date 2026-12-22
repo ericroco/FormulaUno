@@ -1,0 +1,143 @@
+# Arquitectura
+
+## Visión general
+
+```mermaid
+flowchart LR
+  subgraph Celular
+    UI[Pantallas] --> C[Controllers]
+    C --> DB[(SQLite)]
+    C --> S[SyncService]
+    S --> DB
+  end
+  S -->|HTTP| P[presentation]
+  subgraph Backend
+    P --> B[business]
+    R[persistence] -->|implementa RaceRepository| B
+  end
+  R --> PG[(PostgreSQL)]
+```
+
+`persistence` apunta a `business` y no al revés. `business` define qué necesita guardar con el trait `RaceRepository`, y `persistence` lo implementa. Eso es inversión de dependencias: las reglas del juego no saben que existe PostgreSQL.
+
+## Capas del backend
+
+| Capa | Responsabilidad | No puede usar |
+|---|---|---|
+| `presentation` | HTTP: rutas, JSON, códigos de estado | `sqlx`, `persistence` |
+| `business` | Reglas del juego | `axum`, `sqlx` |
+| `persistence` | SQL y transacciones | `axum`, `presentation` |
+
+`main.rs`, `startup.rs` y `config.rs` quedan fuera de las capas: son el único lugar que las conoce a todas y las conecta.
+
+El test `backend/tests/layer_boundaries.rs` lee el código fuente y falla si una capa menciona algo prohibido.
+
+**Por qué un solo crate.** Un workspace con un crate por capa haría que el compilador impidiera los cruces, a cambio de más archivos de configuración. Para este tamaño alcanza con el test.
+
+**Por qué genéricos y no `dyn`.** `RaceService<R: RaceRepository>` usa funciones asíncronas nativas en el trait, que no admiten `dyn` sin un crate adicional. Las pruebas pasan un repositorio en memoria en lugar del de PostgreSQL.
+
+## Dónde vive cada regla y por qué
+
+| Regla | Capa | Motivo |
+|---|---|---|
+| JSON, tipos, UUID y fechas bien escritos | presentation | Es el formato del transporte, no una regla del juego |
+| Máximo 256 KiB por petición y 200 vueltas por lote | presentation | Protege los recursos del servidor |
+| Códigos HTTP y sobre `success/data/error` | presentation | Es vocabulario del protocolo |
+| Rechazar un elemento mal formado sin perder el resto del lote | presentation | Es un problema de formato |
+| `lap_ms` mayor que 40000 y hasta 600000 | business | Regla anti-trampa; no depende de cómo llegó el dato |
+| UUID no nulo; piloto y circuito existentes | business | Invariantes del dominio; las claves foráneas son una red de seguridad |
+| `recorded_at` desde 1970 y normalizado a milisegundos | business | Define qué es "el mismo contenido" y descarta fechas que la base no puede guardar |
+| Mismo UUID: ¿reintento o conflicto? | business decide, persistence lo hace atómico | El significado es del negocio; evitar la carrera es de la base |
+| Mejor vuelta, orden y desempates | business | Regla de la clasificación |
+| Puntos 25, 18, 15, 12, 10, 8, 6, 4, 2 y 1 | business | Regla de puntuación; del puesto 11 en adelante son 0 |
+| ¿Hubo cambios desde el cursor? | business | Semántica de la sincronización |
+| `received_at` y marca de cambio por circuito | persistence | El reloj del servidor es el único confiable |
+| Claves, índices y `lap_ms > 0` | persistence | Integridad de los datos |
+| `pending`, `synced` y `rejected` | app, datos | Estado de la copia local |
+| Tiempo de vuelta plausible | app, simulador | Física del juego; no copia la regla del servidor |
+
+La app **no** recalcula puntos ni posiciones y **no** valida el mínimo de 40000 ms. El servidor es la única autoridad; repetir las reglas crearía dos versiones que podrían contradecirse.
+
+### Desempates
+
+Con el mismo tiempo gana la vuelta que el servidor recibió primero. Si también coinciden, decide el `driver_id` en orden alfabético. Así el resultado es siempre el mismo.
+
+## Idempotencia
+
+El celular crea el UUID de cada vuelta. Si se pierde la respuesta del servidor, puede reenviarla sin duplicarla.
+
+```mermaid
+sequenceDiagram
+  participant A as App
+  participant S as Servidor
+  A->>S: vuelta X
+  S->>S: la guarda
+  S--xA: la respuesta se pierde
+  A->>S: vuelta X otra vez
+  S-->>A: ya registrada, con los datos originales
+  A->>S: UUID de X con otro tiempo
+  S-->>A: conflicto
+```
+
+`INSERT ... ON CONFLICT (id) DO NOTHING` garantiza una sola fila aunque lleguen dos peticiones a la vez. Si no insertó nada, `business` compara el contenido y distingue el reintento del conflicto.
+
+## Funcionamiento sin red
+
+```mermaid
+sequenceDiagram
+  participant U as Usuario
+  participant L as SQLite
+  participant S as Servidor
+  U->>L: registra una vuelta (pending)
+  Note over U,L: funciona en modo avión
+  U->>L: pulsa Sincronizar
+  L->>S: envía las pendientes en lotes de 50
+  S-->>L: accepted, duplicate o rejected por vuelta
+  L->>S: pide la clasificación desde su cursor
+  S-->>L: filas nuevas o "sin cambios"
+```
+
+- Las pantallas leen solo de SQLite, nunca directamente de la red.
+- Cada lote se aplica en una transacción. Si la red se corta, lo confirmado queda como `synced` y el resto sigue `pending`.
+- Un fallo del servidor (5xx) nunca marca una vuelta como `rejected`. Ese estado es definitivo y se reserva para los rechazos por reglas.
+- Dos pulsaciones de **Sincronizar** comparten la misma ejecución.
+- Al cambiar de servidor se borran la clasificación descargada y los cursores. Las vueltas pendientes se conservan.
+
+## El cursor `updated_after`
+
+Cada circuito guarda la marca de su último cambio, `tracks.last_change_at`. Al insertar una vuelta, y con la fila bloqueada, avanza así:
+
+```sql
+GREATEST(clock_timestamp(), last_change_at + interval '1 microsecond')
+```
+
+La marca siempre crece, aunque el reloj del servidor retroceda, y las inserciones de un circuito se confirman en orden. Por eso el cliente no se salta ninguna vuelta. El celular guarda el cursor como texto y lo devuelve sin tocarlo, para no perder los microsegundos. No se usa el reloj del celular porque puede estar mal.
+
+## Modelo de datos
+
+| PostgreSQL | Contenido |
+|---|---|
+| `drivers` | 12 pilotos ficticios |
+| `tracks` | 4 circuitos y su marca de último cambio |
+| `laps` | Vueltas aceptadas, con el UUID como clave primaria |
+
+| SQLite | Contenido |
+|---|---|
+| `laps` | Vueltas del celular, con su estado y el motivo de rechazo |
+| `leaderboard_entries` | Última clasificación descargada |
+| `sync_cursors` | Cursor y hora de sincronización por circuito |
+| `app_settings` | Dirección del servidor y modo demostración |
+
+## La escena 3D
+
+`flutter_3d_controller` muestra el `.glb` en un WebView, con un servidor interno en `127.0.0.1` y sin descargar nada. La carrera no depende de la escena: si el modelo no cargó, la vuelta se corre igual y la animación empieza al terminar la carga. Si la escena falla, aparece un botón para reintentar.
+
+## Compromisos aceptados
+
+- **Sin autenticación y con HTTP sin cifrar.** Es un proyecto académico para una red local de confianza. En producción harían falta HTTPS y usuarios.
+- **Sin límite de peticiones por IP.** Detrás de Docker Desktop todos los clientes llegan con la misma IP, así que se limitan el tamaño del cuerpo y del lote.
+- **Sin tiempo máximo por petición HTTP.** Hay 10 segundos de espera para obtener una conexión a la base y 10 en el cliente móvil, pero un cliente malicioso podría mantener conexiones abiertas.
+- **La clasificación lee todas las vueltas del circuito.** Permite que la regla completa esté en `business`. Con muchos datos convendría que SQL devolviera solo la mejor vuelta de cada piloto.
+- **El backend usa el usuario administrador de su PostgreSQL.** Es el que crea la imagen oficial. En producción tendría un rol con menos permisos. La base solo se publica en `127.0.0.1`.
+- **Catálogo repetido en la app.** Permite usarla sin red desde el primer arranque. Los identificadores deben coincidir con los de la migración.
+- **APK firmado con la clave de depuración.** Sirve para instalarlo a mano, no para publicarlo en una tienda.

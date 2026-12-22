@@ -687,7 +687,7 @@ Implementación de `PgRaceRepository` (`#[derive(Clone)]`, contiene un `PgPool`)
 - `error_mapping.rs`: `fn to_repository_error(error: sqlx::Error) -> RepositoryError`. Una violación de FK o de CHECK pasa a `CorruptRecord`, porque business ya valida antes. Todo lo demás pasa a `Unavailable`.
 - `database.rs`: `pub async fn connect_pool(url: &str, max_connections: u32) -> Result<PgPool, sqlx::Error>` con `acquire_timeout` de 10 s, y `pub async fn run_migrations(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError>` con `sqlx::migrate!("./migrations")`.
 
-**Test de integración de persistencia (sí conviene).** Va en `tests/pg_race_repository_it.rs`, con `#[sqlx::test]` y `#[ignore]`. `#[sqlx::test]` crea una base nueva por test, le aplica las migraciones y la limpia al terminar. Solo necesita `DATABASE_URL` al ejecutarse, no al compilar. Cubre lo que el repositorio en memoria no puede probar: la semántica real de `ON CONFLICT`, el mapeo de tipos, la marca lógica por circuito y la semilla. Se ejecuta a mano con `cargo test -- --ignored` contra el PostgreSQL de Docker publicado en `127.0.0.1:5433`.
+**Test de integración de persistencia (sí conviene).** Va en `tests/pg_race_repository_it.rs`, con `#[sqlx::test]` y `#[ignore]`. `#[sqlx::test]` crea una base nueva por test, le aplica las migraciones y la limpia al terminar. Solo necesita `DATABASE_URL` al ejecutarse, no al compilar. Cubre lo que el repositorio en memoria no puede probar: la semántica real de `ON CONFLICT`, el mapeo de tipos, la marca lógica por circuito y la semilla. Se ejecuta a mano con `cargo test -- --ignored` contra el PostgreSQL de Docker publicado en `127.0.0.1:5434`.
 
 ### 3.7 Composición: config, startup y main
 
@@ -741,7 +741,7 @@ services:
     volumes:
       - formula_uno_pgdata:/var/lib/postgresql/data
     ports:
-      - "127.0.0.1:5433:5432"
+      - "127.0.0.1:5434:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
@@ -765,7 +765,7 @@ volumes:
 ```
 
 - **Se fija `postgres:17`.** La imagen 18 cambió el directorio de datos a `/var/lib/postgresql` y el montaje clásico falla.
-- **PostgreSQL solo se publica en `127.0.0.1:5433`.** Es para los tests `#[ignore]` y no queda expuesto a la LAN.
+- **PostgreSQL solo se publica en `127.0.0.1:5434`.** Es para los tests `#[ignore]` y no queda expuesto a la LAN.
 - **El backend se publica en `0.0.0.0`.** Así lo alcanza el celular.
 
 `.env.example`:
@@ -1324,7 +1324,7 @@ Se usa `sqflite_common_ffi` en memoria y `MockClient`, sin red real.
 8. App: `flutter pub get`, `flutter build apk --release`, dónde queda el APK, cómo instalarlo y cómo configurar la URL.
 9. Guion de demostración offline-first (los 10 pasos de la sección 6).
 10. Regenerar los modelos: `.\blender\generar_modelos.ps1`.
-11. Tests desde la raíz: `cargo test --manifest-path backend/Cargo.toml` y lo mismo con `-- --ignored`, con `$env:DATABASE_URL` apuntando a `127.0.0.1:5433`, `flutter test`, cobertura y `scripts\verificar_todo.ps1`.
+11. Tests desde la raíz: `cargo test --manifest-path backend/Cargo.toml` y lo mismo con `-- --ignored`, con `$env:DATABASE_URL` apuntando a `127.0.0.1:5434`, `flutter test`, cobertura y `scripts\verificar_todo.ps1`.
 12. Solución de problemas: firewall, IP que cambió, puerto ocupado o reservado por Hyper-V (`netsh interface ipv4 show excludedportrange protocol=tcp`), Docker apagado, visor 3D en negro (actualizar Android System WebView).
 
 **docs/ARQUITECTURA.md:**
@@ -1342,7 +1342,7 @@ Se usa `sqflite_common_ffi` en memoria y `MockClient`, sin red real.
     - el CHECK de la base es solo `> 0`;
     - HTTP en claro en la LAN;
     - sin autenticación;
-    - límites globales de tamaño y tiempo en lugar de rate limiting por IP.
+    - límites globales de tamaño y cantidad en lugar de rate limiting por IP.
 11. Convención sin comentarios y cómo leer el código.
 
 **docs/API.md:** todos los contratos de la sección 3.4.
@@ -1434,7 +1434,7 @@ docker compose up --build -d
 docker compose ps
 curl.exe -s http://localhost:8080/health
 .\scripts\smoke_test_backend.ps1
-$env:DATABASE_URL="postgres://formula_uno:<clave>@127.0.0.1:5433/formula_uno"; cargo test --manifest-path backend/Cargo.toml -- --ignored
+$env:DATABASE_URL="postgres://formula_uno:<clave>@127.0.0.1:5434/formula_uno"; cargo test --manifest-path backend/Cargo.toml -- --ignored
 ```
 Después, desde el navegador del celular: `http://<IP-PC>:8080/health`. Commit: `feat: persistencia PostgreSQL con sqlx y despliegue Docker Compose`.
 
@@ -1498,7 +1498,7 @@ Commit: `docs: arquitectura, guía del código, API y plan de pruebas`.
 | Blender sin PATH o con cambios en bpy (acciones por slots, `use_nodes`) | El `.ps1` busca el ejecutable. Interpolación LINEAR por preferencias y no por fcurves. Parámetros mínimos al exportador |
 | `sqlite3.dll` en los tests ffi en Windows | Normalmente viene incluido; si no, descargar la DLL oficial |
 | La consigna pide "código comentado" y la regla del usuario lo prohíbe | `GUIA_DEL_CODIGO.md` y la tabla regla → capa, con la aclaración visible en el README |
-| No hay rate limiting por IP (lo piden las reglas de seguridad del usuario) | Detrás del NAT de Docker Desktop todos los clientes llegan con la misma IP, así que limitar por IP sería en realidad un límite global. Se aplican límites globales de tamaño, cantidad y tiempo, y se documenta |
+| No hay rate limiting por IP (lo piden las reglas de seguridad del usuario) | Detrás del NAT de Docker Desktop todos los clientes llegan con la misma IP, así que limitar por IP sería en realidad un límite global. Se aplican límites globales de tamaño y cantidad, y se documenta |
 
 ---
 

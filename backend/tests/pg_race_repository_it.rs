@@ -66,7 +66,7 @@ async fn lap_count(pool: &PgPool) -> i64 {
 }
 
 #[sqlx::test]
-#[ignore = "necesita PostgreSQL: DATABASE_URL=postgres://...@127.0.0.1:5433/..."]
+#[ignore = "necesita PostgreSQL: DATABASE_URL=postgres://...@127.0.0.1:5434/..."]
 async fn migrations_seed_twelve_drivers_and_four_tracks(pool: PgPool) {
     let drivers = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM drivers")
         .fetch_one(&pool)

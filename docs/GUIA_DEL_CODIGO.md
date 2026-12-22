@@ -1,0 +1,127 @@
+# Guía del código
+
+El código no lleva comentarios. Este documento los reemplaza: dice qué hace cada archivo, por qué está en esa capa y qué pruebas lo cubren.
+
+**Por dónde empezar.** En el backend, sigue una vuelta: `lap_handler.rs` → `race_service.rs` → `lap.rs` → `pg_race_repository.rs`. En la app: `race_controller.dart` → `lap_local_store.dart` → `sync_service.dart`.
+
+## Backend: `backend/src`
+
+### Arranque
+
+| Archivo | Responsabilidad | Pruebas |
+|---|---|---|
+| `main.rs` | Inicia los registros, lee la configuración y termina con código de error si algo falla | Smoke test |
+| `startup.rs` | Conecta las piezas: base, migraciones, servicio, rutas y apagado ordenado | Smoke test |
+| `config.rs` | Lee y valida las variables de entorno. Oculta la URL de la base al imprimirse | `config_from_lookup.rs` |
+
+### `business`: reglas del juego
+
+| Archivo | Responsabilidad | Pruebas |
+|---|---|---|
+| `lap_time.rs` | `LapMs`: tiempo mayor que 40000 y hasta 600000 ms. No se puede construir uno inválido | `lap_time_tests.rs` |
+| `lap.rs` | `Lap::validate` revisa el UUID, el tiempo, los identificadores, la fecha y el catálogo, en ese orden. `has_same_content_as` define cuándo dos envíos son la misma vuelta | `lap_tests.rs` |
+| `catalog.rs` | Pilotos, circuitos y formato de sus identificadores: minúsculas, números y guiones, hasta 40 caracteres | `lap_tests.rs` |
+| `f1_points.rs` | Puntos por posición | `f1_points_tests.rs` |
+| `leaderboard.rs` | Mejor vuelta por piloto, orden, desempates y detección de cambios | `leaderboard_ranking_tests.rs` |
+| `race_service.rs` | Casos de uso: registrar una vuelta, sincronizar un lote y consultar la clasificación | `register_lap_tests.rs`, `sync_batch_tests.rs`, `leaderboard_service_tests.rs` |
+| `race_repository.rs` | Trait que dice qué necesita `business` del almacenamiento | Lo ejercitan ambas implementaciones |
+| `race_error.rs` | Separa los rechazos por reglas (`LapRejection`) de los fallos de almacenamiento (`RepositoryError`) | Todas las anteriores |
+| `sync_outcome.rs` | Resultados posibles de registrar o sincronizar | `sync_batch_tests.rs` |
+| `in_memory_race_repository.rs` | Repositorio en memoria, solo para pruebas | — |
+
+En `race_service.rs`, `sync_one` convierte un rechazo en un resultado del lote, pero deja pasar un fallo de la base como error. Si lo marcara como rechazado, la app descartaría para siempre una vuelta válida.
+
+En `lap.rs`, `normalize_recorded_at` pasa la fecha a milisegundos. Sin eso, una vuelta leída de la base podría diferir de su propio reintento y dar un conflicto falso.
+
+### `presentation`: HTTP
+
+| Archivo | Responsabilidad | Pruebas |
+|---|---|---|
+| `router.rs` | Rutas, límite de 256 KiB y registros de cada petición | `error_envelope_tests.rs` |
+| `envelope.rs` | Sobre común `success/data/error` | `error_envelope_tests.rs` |
+| `api_error.rs` | Traduce cada error a su código HTTP. Los detalles internos van solo a los registros | `lap_routes_tests.rs`, `error_envelope_tests.rs` |
+| `lap_dto.rs`, `lap_handler.rs` | `POST /laps`. Los campos desconocidos se rechazan | `lap_routes_tests.rs` |
+| `sync_dto.rs`, `sync_handler.rs` | `POST /sync/batch`. Lee cada elemento por separado y reúne los resultados por índice | `sync_routes_tests.rs` |
+| `leaderboard_dto.rs`, `leaderboard_handler.rs` | `GET /leaderboard` | `leaderboard_routes_tests.rs` |
+| `timestamps.rs` | Fechas con milisegundos y cursor con microsegundos | `leaderboard_routes_tests.rs` |
+| `health_handler.rs` | `GET /health` y respuestas para rutas o métodos inexistentes | `error_envelope_tests.rs` |
+
+### `persistence`: PostgreSQL
+
+| Archivo | Responsabilidad | Pruebas |
+|---|---|---|
+| `database.rs` | Conexiones y migraciones | `pg_race_repository_it.rs` |
+| `pg_race_repository.rs` | Implementa `RaceRepository` con consultas parametrizadas | `pg_race_repository_it.rs` |
+| `rows.rs` | Convierte filas en tipos del dominio y vuelve a validarlas | `pg_race_repository_it.rs` |
+| `error_mapping.rs` | Traduce los errores de `sqlx` para que `business` no lo conozca | — |
+
+En `pg_race_repository.rs`, `insert_lap_if_absent` primero avanza la marca del circuito, lo que bloquea su fila, y después inserta. Si la vuelta ya existía, revierte todo para que un duplicado no parezca un cambio.
+
+`backend/migrations` crea las tablas y carga los pilotos y circuitos. `backend/tests/layer_boundaries.rs` vigila las fronteras entre capas.
+
+## App: `mobile/lib`
+
+### Arranque y piezas comunes
+
+| Archivo | Responsabilidad | Pruebas |
+|---|---|---|
+| `main.dart` | Crea las dependencias e inicia la app | Celular |
+| `app/app_dependencies.dart` | Construye y conecta base, almacenes, sincronización y controladores | Celular |
+| `app/formula_uno_app.dart` | Tema claro y oscuro | Celular |
+| `app/home_shell.dart` | Las tres pestañas. Actualiza Carrera cuando termina una sincronización | Celular |
+| `core/catalog/*` | Pilotos y circuitos disponibles sin red, con los datos del simulador | `lap_simulator_test.dart` |
+| `core/database/*` | Esquema de SQLite y sus versiones | `local_database_test.dart` |
+| `core/formatting/lap_time_format.dart` | Muestra 78532 como `1:18.532` | `lap_time_format_test.dart` |
+
+### `features/race`: correr y guardar vueltas
+
+| Archivo | Responsabilidad | Pruebas |
+|---|---|---|
+| `domain/lap_simulator.dart` | Calcula el tiempo según circuito, piloto y azar. Toda vuelta se reproduce en 5 segundos | `lap_simulator_test.dart` |
+| `domain/lap_record.dart` | Vuelta guardada y su estado | `lap_local_store_test.dart` |
+| `data/lap_local_store.dart` | Guarda vueltas y aplica los resultados del servidor en una transacción | `lap_local_store_test.dart` |
+| `ui/race_ui_state.dart` | Estado inmutable de la pantalla y qué se permite en cada fase | `race_controller_test.dart` |
+| `ui/race_controller.dart` | Fases: `idle`, `running`, `finished` y `saving` | `race_controller_test.dart` |
+| `ui/race_screen.dart` y `ui/widgets/*` | Pantalla, selectores, reloj y lista de vueltas | `race_screen_test.dart` |
+| `ui/widgets/race_scene_controller.dart` | Controla la animación. Si el modelo no cargó, espera; si falla, no afecta la carrera | `race_scene_controller_test.dart` |
+| `ui/widgets/race_scene_view.dart` | Visor 3D y botón para reintentar | Botón: `race_scene_controller_test.dart`. Visor: celular |
+
+En `race_controller.dart`, la fase pasa a `saving` antes de escribir en la base, para que un doble toque no cree dos vueltas. El piloto y el circuito se fijan al pulsar **Iniciar**.
+
+### `features/sync`: hablar con el servidor
+
+| Archivo | Responsabilidad | Pruebas |
+|---|---|---|
+| `domain/sync_service.dart` | Envía las pendientes, descarga las clasificaciones y evita dos ejecuciones a la vez | `sync_service_test.dart` |
+| `domain/sync_report.dart` | Resultado: completada, fallida o sin configurar | `sync_service_test.dart` |
+| `data/sync_api_client.dart` | Peticiones HTTP con 10 segundos de espera. Convierte los fallos de red en errores propios | `sync_api_client_test.dart` |
+| `data/sync_api_dtos.dart` | Lee y escribe el JSON y desconfía de lo que llega | `sync_api_client_test.dart` |
+| `data/sync_api_exception.dart` | Errores con su mensaje para el usuario | `sync_api_client_test.dart` |
+
+### `features/leaderboard`: clasificación
+
+| Archivo | Responsabilidad | Pruebas |
+|---|---|---|
+| `domain/*` | Filas y copia descargada de la clasificación | `leaderboard_local_store_test.dart` |
+| `data/leaderboard_local_store.dart` | Reemplaza las filas y el cursor de un circuito en una sola transacción | `leaderboard_local_store_test.dart` |
+| `ui/leaderboard_ui_state.dart`, `ui/leaderboard_controller.dart` | Lee de SQLite, inicia la sincronización y redacta su resultado | `leaderboard_controller_test.dart` |
+| `ui/leaderboard_screen.dart` y `ui/widgets/*` | Tabla y, aparte, las vueltas sin sincronizar | `leaderboard_screen_test.dart` |
+
+### `features/settings`: ajustes
+
+| Archivo | Responsabilidad | Pruebas |
+|---|---|---|
+| `domain/server_url.dart` | Valida la dirección del servidor | `server_url_test.dart` |
+| `data/settings_store.dart` | Guarda los ajustes. Al cambiar de servidor limpia la clasificación descargada | `settings_store_test.dart` |
+| `ui/settings_controller.dart` | Guarda y prueba la conexión. Impide cambiar de servidor durante una sincronización | `settings_controller_test.dart` |
+| `ui/settings_screen.dart` | Pantalla de ajustes | Celular |
+
+## Modelos y scripts
+
+| Archivo | Responsabilidad |
+|---|---|
+| `blender/generar_modelos.py` | Construye el auto, el circuito y la animación `VueltaCompleta`, y exporta los `.glb` |
+| `blender/generar_modelos.ps1` | Busca Blender y ejecuta el script |
+| `scripts/smoke_test_backend.ps1` | Prueba de extremo a extremo contra el backend levantado |
+| `scripts/verificar_todo.ps1` | Ejecuta todas las comprobaciones que no necesitan la base |
+| `scripts/fixtures/` | Plantillas JSON del smoke test |
